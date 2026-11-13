@@ -21,8 +21,14 @@ import java.util.concurrent.atomic.AtomicReference
  * and the final transcript is delivered through [Callback.onResult] for /v1/send.
  * No audio ever leaves the phone.
  *
- * One session per utterance. [stop] asks the recognizer to finalize; [cancel] drops the
- * utterance without a result. All callbacks arrive on the main thread.
+ * The system recognizer is built for short utterances: during long continuous speech it
+ * endpoints after a few seconds and returns only that fragment. To dictate for a minute or
+ * more, each recognized fragment is kept as a segment and the recognizer is restarted
+ * immediately, so the whole utterance is accumulated. The session ends when the speaker
+ * pauses (tap mode), on [stop] (hold release / Stop & send), or at the duration backstop.
+ *
+ * [stop] asks the recognizer to finalize and delivers the full transcript; [cancel] drops
+ * the utterance without a result. All callbacks arrive on the main thread.
  */
 internal class SpeechSession(
     private val context: Context,
@@ -50,30 +56,62 @@ internal class SpeechSession(
     private var finished = false
 
     private var recognizer: SpeechRecognizer? = null
+    private var callback: Callback? = null
     private var speechHeard = false
 
-    // Some speech services (e.g. Google TTS on-device) return an empty final result after
-    // good partials; the last partial is then the only transcript we have.
-    private var lastPartial = ""
+    /** Set once the user (or a timeout) asks to finish; the next result delivers, not chains. */
+    private var stopping = false
+
+    /** Offline packs are preferred until a language-unavailable error forces one online retry. */
+    private var preferOffline = true
 
     /** Guards the single online retry when the offline language pack is unavailable. */
     private var offlineFallbackDone = false
+
+    /** Accumulated finalized segments for the whole utterance. */
+    private val transcript = StringBuilder()
+
+    // Some speech services (e.g. Google on-device) return an empty final result after good
+    // partials; the last partial is then the only transcript we have for that segment.
+    private var lastPartial = ""
+
+    /** True after onEndOfSpeech until a result/error arrives; guards a recognizer that hangs. */
+    private var awaitingResult = false
+
     private val previewPending = AtomicReference<String?>(null)
     private val previewQueued = AtomicBoolean(false)
 
+    /** Tap mode: end the utterance after a trailing pause with no new speech. */
+    private val silenceEnd = Runnable {
+        if (!finished && !stopping) finalizeNow()
+    }
+
+    /** Restart listening if the recognizer endpoints but never delivers a result. */
+    private val endWatchdog = Runnable {
+        if (awaitingResult && !finished && !stopping) chainRestart()
+    }
+
     /** Backstop so a recognizer that never endpoint cannot hold the mic forever. */
-    private val maxDuration = Runnable {
-        if (!finished) recognizer?.stopListening()
+    private val maxDuration = Runnable { finalizeNow() }
+
+    /** Force a segment boundary periodically so long speech is captured even when the
+     *  recognizer would otherwise buffer it and return only a short fragment. */
+    private val segmentTick = Runnable {
+        if (!finished && !stopping) recognizer?.stopListening()
     }
 
     fun start(callback: Callback) {
         mainHandler.post { begin(callback) }
     }
 
-    /** Finish the utterance and deliver the transcript through [Callback.onResult]. */
+    /** Finish the utterance and deliver the accumulated transcript through [Callback.onResult]. */
     fun stop() {
         mainHandler.post {
-            if (!finished) recognizer?.stopListening()
+            if (!finished) {
+                stopping = true
+                mainHandler.removeCallbacks(silenceEnd)
+                recognizer?.stopListening() ?: deliver()
+            }
         }
     }
 
@@ -88,6 +126,7 @@ internal class SpeechSession(
 
     private fun begin(callback: Callback) {
         if (cancelled || finished) return
+        this.callback = callback
         val connection = SecureConnectionStore(context).load()
         if (connection == null) {
             fail(callback, "Not paired with a PC. Open SpeakType to pair.")
@@ -123,25 +162,36 @@ internal class SpeechSession(
 
             override fun onBeginningOfSpeech() {
                 markSpeech(callback)
+                resetSilence()
             }
 
             override fun onRmsChanged(rmsdB: Float) = Unit
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-            override fun onEndOfSpeech() = Unit
+            override fun onEndOfSpeech() {
+                // The recognizer may deliver a result next, or hang; the watchdog covers the hang.
+                awaitingResult = true
+                mainHandler.removeCallbacks(endWatchdog)
+                mainHandler.postDelayed(endWatchdog, RESULT_WATCHDOG_MS)
+            }
 
             override fun onError(error: Int) {
                 if (cancelled || finished) return
+                awaitingResult = false
+                mainHandler.removeCallbacks(endWatchdog)
                 val languageUnavailable =
                     error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
                         error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
                 if (languageUnavailable && !offlineFallbackDone) {
                     offlineFallbackDone = true
+                    this@SpeechSession.preferOffline = false
                     // Reuse the same recognizer: destroying it unbinds the service, and an
                     // immediate rebind races that unbind and drops the retry. Restart in place.
                     try {
                         recognizer.startListening(buildIntent(preferOffline = false))
+                        resetSilence()
+                        armSegmentTick()
                     } catch (_: Exception) {
                         finished = true
                         releaseRecognizer()
@@ -149,30 +199,42 @@ internal class SpeechSession(
                     }
                     return
                 }
-                finished = true
-                releaseRecognizer()
                 when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                        mainHandler.post { callback.onResult(lastPartial) }
-                    else -> fail(callback, friendly(error))
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                        // A segment with no speech: keep listening, or deliver if we are finishing.
+                        if (stopping) deliver() else chainRestart()
+                    }
+                    else -> {
+                        // Never lose a long dictation to a transient error: send what we have.
+                        if (transcript.isNotEmpty()) deliver() else fail(callback, friendly(error))
+                    }
                 }
             }
 
             override fun onResults(results: Bundle?) {
                 if (cancelled || finished) return
-                finished = true
-                releaseRecognizer()
-                val finalText = results
+                awaitingResult = false
+                mainHandler.removeCallbacks(endWatchdog)
+                val segment = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     ?.trim()
                     .orEmpty()
-                val text = finalText.ifEmpty { lastPartial }
-                mainHandler.post { callback.onResult(text) }
+                appendSegment(segment.ifEmpty { lastPartial })
+                lastPartial = ""
+                if (stopping) {
+                    deliver()
+                } else {
+                    // Keep the mic open for the next fragment of a long utterance.
+                    resetSilence()
+                    chainRestart()
+                }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
                 if (cancelled || finished) return
+                awaitingResult = false
+                mainHandler.removeCallbacks(endWatchdog)
                 val text = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
@@ -181,7 +243,8 @@ internal class SpeechSession(
                 if (text.isEmpty()) return
                 lastPartial = text
                 markSpeech(callback)
-                previewPending.set(text)
+                resetSilence()
+                previewPending.set(previewText())
                 schedulePreview(connection)
             }
 
@@ -190,6 +253,8 @@ internal class SpeechSession(
 
         try {
             recognizer.startListening(buildIntent(preferOffline))
+            resetSilence()
+            armSegmentTick()
             mainHandler.postDelayed(maxDuration, MAX_DURATION_MS)
         } catch (_: Exception) {
             finished = true
@@ -213,6 +278,67 @@ internal class SpeechSession(
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silence)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silence)
         }
+
+    /** Append a finalized fragment, keeping a single space between segments. */
+    private fun appendSegment(segment: String) {
+        val clean = segment.trim()
+        if (clean.isEmpty()) return
+        if (transcript.isNotEmpty()) transcript.append(' ')
+        transcript.append(clean)
+    }
+
+    /** Restart the same recognizer for the next fragment without ending the session. */
+    private fun chainRestart() {
+        if (finished || stopping || cancelled) return
+        try {
+            recognizer?.startListening(buildIntent(preferOffline))
+            resetSilence()
+            armSegmentTick()
+        } catch (_: Exception) {
+            // The recognizer died mid-utterance; deliver whatever was captured.
+            if (transcript.isNotEmpty()) deliver() else fail(callback, "The phone's speech recognizer stopped. Try again.")
+        }
+    }
+
+    /** Ask the recognizer to finalize; the next result/error delivers the transcript. */
+    private fun finalizeNow() {
+        if (finished) return
+        stopping = true
+        mainHandler.removeCallbacks(silenceEnd)
+        recognizer?.stopListening() ?: deliver()
+    }
+
+    private fun deliver() {
+        if (finished) return
+        finished = true
+        val text = transcript.toString().trim()
+        val cb = callback
+        releaseRecognizer()
+        mainHandler.post { if (!cancelled) cb?.onResult(text) }
+    }
+
+    /** Tap mode only: a trailing pause with no new speech ends the utterance. */
+    private fun resetSilence() {
+        if (!autoStopOnSilence) return
+        mainHandler.removeCallbacks(silenceEnd)
+        mainHandler.postDelayed(silenceEnd, SILENCE_FINALIZE_MS)
+    }
+
+    /** Chop continuous speech into captured segments even without a natural endpoint. */
+    private fun armSegmentTick() {
+        mainHandler.removeCallbacks(segmentTick)
+        mainHandler.postDelayed(segmentTick, SEGMENT_MS)
+    }
+
+    private fun previewText(): String {
+        val base = transcript.toString().trim()
+        val partial = lastPartial.trim()
+        return when {
+            base.isEmpty() -> partial
+            partial.isEmpty() -> base
+            else -> "$base $partial"
+        }
+    }
 
     private fun markSpeech(callback: Callback) {
         if (speechHeard) return
@@ -250,15 +376,18 @@ internal class SpeechSession(
 
     private fun releaseRecognizer() {
         mainHandler.removeCallbacks(maxDuration)
+        mainHandler.removeCallbacks(silenceEnd)
+        mainHandler.removeCallbacks(endWatchdog)
+        mainHandler.removeCallbacks(segmentTick)
         recognizer?.destroy()
         recognizer = null
         previewPending.set(null)
         previewWorker.shutdownNow()
     }
 
-    private fun fail(callback: Callback, message: String) {
+    private fun fail(callback: Callback?, message: String) {
         mainHandler.post {
-            if (!cancelled) callback.onError(message)
+            if (!cancelled) callback?.onError(message)
         }
     }
 
@@ -278,13 +407,19 @@ internal class SpeechSession(
     }
 
     companion object {
-        /** Matches the previous silence auto-stop: finalize after a short pause. */
-        private const val SILENCE_FINALIZE_MS = 1800
+        /** Tap mode: finalize after a short trailing pause. */
+        private const val SILENCE_FINALIZE_MS = 1800L
 
         /** Hold mode: the release finalizes, so tolerate long thinking pauses. */
-        private const val HOLD_SILENCE_MS = 60_000
+        private const val HOLD_SILENCE_MS = 60_000L
 
-        /** Keeps a session under the old audio cap even if silence detection never fires. */
+        /** Restart if the recognizer endpoints but delivers nothing within this window. */
+        private const val RESULT_WATCHDOG_MS = 2500L
+
+        /** Force a segment boundary at this interval during continuous speech. */
+        private const val SEGMENT_MS = 9000L
+
+        /** Keeps a session under the audio cap even if silence detection never fires. */
         private const val MAX_DURATION_MS = 170_000L
     }
 }

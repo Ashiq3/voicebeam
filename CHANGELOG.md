@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Windows sign-in now starts SpeakType in the tray only — the dashboard window no longer opens on boot. The **Start minimized** setting still controls manual launches.
 
+## [v1.7.7] - 2026-11-13
+
+### Fixed — phone app
+
+- Long dictation now captures the whole utterance. The phone's speech recognizer only handles short fragments, so SpeakType keeps re-listening and joins every fragment instead of stopping after the first few words. Speaking for 30–60 seconds or longer now types everything, in both Hold and Tap mode.
+
 ## [v1.7.6] - 2026-11-12
 
 ### Changed — phone app

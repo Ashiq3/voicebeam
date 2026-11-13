@@ -13,8 +13,8 @@ android {
         applicationId = "com.ashiqe.voicetopc"
         minSdk = 26
         targetSdk = 36
-        versionCode = 31
-        versionName = "1.7.6"
+        versionCode = 32
+        versionName = "1.7.7"
     }
 
     // One fixed key for every build. Android only replaces an installed app when the signing
