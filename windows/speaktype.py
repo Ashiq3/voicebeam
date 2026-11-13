@@ -55,6 +55,7 @@ STARTUP_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_ENTRY = "SpeakType"
 FIREWALL_RULE_NAME = "SpeakType"
 FIREWALL_FLAG = "--allow-firewall"
+MINIMIZED_FLAG = "--minimized"
 
 
 def asset_path(name: str) -> Path:
@@ -484,9 +485,9 @@ def set_autostart(enabled: bool) -> None:
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
         if enabled:
             if getattr(sys, "frozen", False):
-                command = f'"{sys.executable}"'
+                command = f'"{sys.executable}" {MINIMIZED_FLAG}'
             else:
-                command = f'"{sys.executable}" "{__file__}"'
+                command = f'"{sys.executable}" "{__file__}" {MINIMIZED_FLAG}'
             winreg.SetValueEx(key, STARTUP_ENTRY, 0, winreg.REG_SZ, command)
         else:
             try:
@@ -1083,7 +1084,7 @@ def main() -> None:
         return
     from gui.app import run_gui
 
-    run_gui()
+    run_gui(start_minimized=MINIMIZED_FLAG in sys.argv)
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ from speaktype import (
     set_autostart,
 )
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 NAV_ITEMS: tuple[tuple[str, str, type[BasePage]], ...] = (
     ("dashboard", "Dashboard", DashboardPage),
@@ -48,7 +48,7 @@ class VoiceToPcApp:
     service: SpeakTypeService
     pages: dict[str, BasePage]
 
-    def __init__(self) -> None:
+    def __init__(self, start_minimized: bool = False) -> None:
         self.settings = AppSettings.load()
         apply_theme(self.settings.theme)
         self.service = SpeakTypeService(self.settings)
@@ -97,7 +97,7 @@ class VoiceToPcApp:
         self._firewall_prompted = (APP_DIR / ".firewall-asked").exists()
         threading.Thread(target=self._check_firewall, daemon=True).start()
 
-        if self.settings.start_minimized:
+        if start_minimized or self.settings.start_minimized:
             self.root.withdraw()
 
     def _check_firewall(self) -> None:
@@ -439,5 +439,5 @@ class VoiceToPcApp:
         self.root.mainloop()
 
 
-def run_gui() -> None:
-    VoiceToPcApp().run()
+def run_gui(start_minimized: bool = False) -> None:
+    VoiceToPcApp(start_minimized=start_minimized).run()

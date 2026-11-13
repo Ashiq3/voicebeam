@@ -95,7 +95,7 @@ class SettingsPage(BasePage):
 
         # ---- startup and notifications ----
         startup = self._card(scroll, "Startup", "Windows")
-        minimized_row, _ = setting_row(startup, "Start minimized", "Open in the tray instead of showing the window.")
+        minimized_row, _ = setting_row(startup, "Start minimized", "Open in the tray instead of showing the window. Windows sign-in always starts in the tray.")
         minimized_row.pack(fill="x", padx=CARD_PADDING)
         styled_switch(minimized_row, variable=self.minimized_var).pack(side="right", padx=(12, 0))
         make_divider(startup)

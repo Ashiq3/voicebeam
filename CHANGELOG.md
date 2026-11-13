@@ -4,6 +4,12 @@ All notable changes to SpeakType are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). This project uses semantic versioning for the Android `versionName` and the `vX.Y.Z` git tags.
 
+## [Unreleased]
+
+### Changed — PC app (1.3.2)
+
+- Windows sign-in now starts SpeakType in the tray only — the dashboard window no longer opens on boot. The **Start minimized** setting still controls manual launches.
+
 ## [v1.7.6] - 2026-11-12
 
 ### Changed — phone app
