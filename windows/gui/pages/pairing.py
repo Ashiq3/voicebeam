@@ -103,6 +103,8 @@ class PairingPage(BasePage):
         self.refresh()
 
     def tick(self) -> None:
+        # Pairing happens on the server thread; keep the banner in sync without regenerating the QR.
+        self._refresh_banner()
         if self.payload is None:
             return
         remaining = int(self.expires_at - time.monotonic())
@@ -117,10 +119,8 @@ class PairingPage(BasePage):
             else:
                 self.countdown.configure(text="Code expired — press “New QR code”.")
 
-    def refresh(self) -> None:
+    def _refresh_banner(self) -> None:
         colors = active_palette()
-        fingerprint = self.app.service.fingerprint()
-        self.fingerprint_label.configure(text=fingerprint or "Certificate not created yet.")
         paired = self.app.service.paired()
         if paired:
             self.banner.set_state("Phone paired — dictation is live.", colors["success"])
@@ -128,6 +128,11 @@ class PairingPage(BasePage):
         else:
             self.banner.set_state("No phone paired yet — scan the code below.", colors["warning"])
             set_button_disabled(self.unpair_button, True)
+
+    def refresh(self) -> None:
+        fingerprint = self.app.service.fingerprint()
+        self.fingerprint_label.configure(text=fingerprint or "Certificate not created yet.")
+        self._refresh_banner()
         if self.payload is None:
             self.new_code()
 

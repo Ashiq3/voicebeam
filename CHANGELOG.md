@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Renamed SpeakType to VoiceBeam: GitHub repository `Ashiq3/voicebeam`, Windows executable `VoiceBeam.exe`, and Android applicationId `com.ashiqe.voicebeam`. Phone users updating from SpeakType builds reinstall the app once and re-pair by QR code; Windows settings and pairing migrate automatically.
 
+### Fixed — QR pairing
+
+- Scanning the PC's QR code now shows immediate, visible feedback on the phone's Settings screen instead of appearing to do nothing. Pairing runs on its own connection thread so a slow update check cannot delay it, and failures now explain expired codes, certificate changes, and Wi-Fi/firewall issues. The PC's Pair phone banner also updates as soon as pairing succeeds.
+
 ## [v1.7.6] - 2026-11-12
 
 ### Changed — phone app
