@@ -88,7 +88,8 @@ internal class SpeechSession(
 
     /** Restart listening if the recognizer endpoints but never delivers a result. */
     private val endWatchdog = Runnable {
-        if (awaitingResult && !finished && !stopping) chainRestart()
+        if (!awaitingResult || finished) return@Runnable
+        if (stopping) deliver() else chainRestart()
     }
 
     /** Backstop so a recognizer that never endpoint cannot hold the mic forever. */
@@ -201,11 +202,19 @@ internal class SpeechSession(
                 }
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        // A segment with no speech: keep listening, or deliver if we are finishing.
-                        if (stopping) deliver() else chainRestart()
+                        // A segment with no speech: commit any partial, then keep listening or finish.
+                        if (stopping) {
+                            appendSegment(lastPartial)
+                            lastPartial = ""
+                            deliver()
+                        } else {
+                            chainRestart()
+                        }
                     }
                     else -> {
                         // Never lose a long dictation to a transient error: send what we have.
+                        appendSegment(lastPartial)
+                        lastPartial = ""
                         if (transcript.isNotEmpty()) deliver() else fail(callback, friendly(error))
                     }
                 }
@@ -220,14 +229,13 @@ internal class SpeechSession(
                     ?.firstOrNull()
                     ?.trim()
                     .orEmpty()
-                appendSegment(segment.ifEmpty { lastPartial })
-                lastPartial = ""
                 if (stopping) {
+                    appendSegment(segment.ifEmpty { lastPartial })
+                    lastPartial = ""
                     deliver()
                 } else {
                     // Keep the mic open for the next fragment of a long utterance.
-                    resetSilence()
-                    chainRestart()
+                    chainRestart(segment)
                 }
             }
 
@@ -287,9 +295,17 @@ internal class SpeechSession(
         transcript.append(clean)
     }
 
-    /** Restart the same recognizer for the next fragment without ending the session. */
-    private fun chainRestart() {
+    /**
+     * Commit [finalizedSegment] (or the last partial) and restart the recognizer for the next
+     * fragment. Clearing the partial and awaiting-result state here prevents stale text from
+     * leaking across segment boundaries after a watchdog or no-match restart.
+     */
+    private fun chainRestart(finalizedSegment: String = "") {
         if (finished || stopping || cancelled) return
+        appendSegment(finalizedSegment.ifEmpty { lastPartial })
+        lastPartial = ""
+        awaitingResult = false
+        mainHandler.removeCallbacks(endWatchdog)
         try {
             recognizer?.startListening(buildIntent(preferOffline))
             resetSilence()
@@ -311,6 +327,8 @@ internal class SpeechSession(
     private fun deliver() {
         if (finished) return
         finished = true
+        appendSegment(lastPartial)
+        lastPartial = ""
         val text = transcript.toString().trim()
         val cb = callback
         releaseRecognizer()

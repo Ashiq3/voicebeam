@@ -914,6 +914,9 @@ class SpeakTypeService:
         self.server_thread: threading.Thread | None = None
         self.on_event: Callable[[str], None] | None = None
         self.notifier: Callable[[str], None] | None = None
+        # Stable callback: AppState.status() calls it from background threads.
+        # Read on_event dynamically so GUI assignment after construction works.
+        self.state.status_callback = self._dispatch_status_event
 
     @property
     def is_running(self) -> bool:
@@ -1037,6 +1040,18 @@ class SpeakTypeService:
     def open_data_folder(self) -> None:
         self.app_dir.mkdir(parents=True, exist_ok=True)
         os.startfile(self.app_dir)  # noqa: S601 - fixed, locally generated path
+
+    # Status messages that warrant a user notification when notifications are enabled.
+    # Kept small to avoid noise: pairing changes and successful text arrival are clear
+    # user-facing events; routine listen/stop chatter is not.
+    _NOTIFY_STATUS_MESSAGES = ("Phone paired successfully", "Text was typed on the PC")
+
+    def _dispatch_status_event(self, message: str) -> None:
+        callback = self.on_event
+        if callback:
+            callback(message)
+        if message in self._NOTIFY_STATUS_MESSAGES:
+            self.notify(message)
 
     def notify(self, message: str) -> None:
         if not self.settings.show_notifications:

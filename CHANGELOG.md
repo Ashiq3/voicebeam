@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Windows sign-in now starts SpeakType in the tray only — the dashboard window no longer opens on boot. The **Start minimized** setting still controls manual launches.
 
+## [v1.7.8] - 2026-12-03
+
+### Fixed — phone app
+
+- Long dictation no longer drops or duplicates text at chained segment boundaries. When a chained recognition segment ends with no match, a timeout, a transient recognizer error, or a watchdog restart, SpeakType now commits the last partial transcript before continuing so words heard just before the boundary are preserved. If the recognizer hangs after an explicit stop or finalization, the watchdog now delivers the captured text instead of waiting.
+
+### Fixed — QR pairing
+
+- Scanning the PC's QR code now shows immediate, visible feedback on the phone's Settings screen instead of appearing to do nothing. Pairing runs on its own connection thread so a slow update check cannot delay it, and failures now explain expired codes, certificate changes, and Wi-Fi/firewall issues. The PC's Pair phone banner also updates as soon as pairing succeeds.
+
 ## [v1.7.7] - 2026-11-13
 
 ### Fixed — phone app

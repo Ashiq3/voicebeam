@@ -99,6 +99,8 @@ data class UpdateInfo(val sha256: String, val size: Long)
 
 class MainActivity : AppCompatActivity() {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    // Pairing must not wait behind a slow GitHub update check on [worker].
+    private val pairWorker: ExecutorService = Executors.newSingleThreadExecutor()
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     private lateinit var statusView: TextView
@@ -115,6 +117,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var homeConnectionView: TextView
     private lateinit var homeConnectionDot: TextView
     private lateinit var pairButton: Button
+    private lateinit var pairStatusView: TextView
     private lateinit var reconnectButton: Button
     private lateinit var retryButton: Button
     private lateinit var discardButton: Button
@@ -132,6 +135,7 @@ class MainActivity : AppCompatActivity() {
     private var micSession: SpeechSession? = null
     private var listening = false
     private var lastVoiceError: String? = null
+    private var lastStatus: String = ""
     private var pendingId: String? = null
     private var pendingText: String? = null
     private var pendingUncertain: Boolean = false
@@ -622,6 +626,10 @@ class MainActivity : AppCompatActivity() {
         connectionCard.addView(statusPill, matchWrap().apply { topMargin = space(2) })
         pairButton = button("Pair with PC", primary = true) { startQrScan() }
         connectionCard.addView(pairButton, buttonParams().apply { topMargin = space(2) })
+        // Pairing feedback must be visible on this page, not only on the Talk page.
+        pairStatusView = Design.caption(this, "")
+        pairStatusView.visibility = View.GONE
+        connectionCard.addView(pairStatusView, matchWrap().apply { topMargin = space(1) })
         reconnectButton = button("Reconnect", style = ButtonStyle.QUIET) { checkLink() }
         connectionCard.addView(reconnectButton, buttonParams().apply { topMargin = space(1) })
         connectionCard.addView(Design.divider(this), matchWrap().apply { topMargin = space(2) })
@@ -811,7 +819,17 @@ class MainActivity : AppCompatActivity() {
         settingsPage.visibility = if (toSettings) View.VISIBLE else View.GONE
         // select() does not fire onSelect, so this cannot loop back into showPage.
         if (::pageTabs.isInitialized) pageTabs.select(if (toSettings) 1 else 0)
-        if (toSettings) refreshUi()
+        if (toSettings) {
+            refreshUi()
+            syncPairStatusVisibility()
+        }
+    }
+
+    private fun syncPairStatusVisibility() {
+        if (::pairStatusView.isInitialized) {
+            pairStatusView.visibility =
+                if (currentPage == 1 && lastStatus.isNotEmpty()) View.VISIBLE else View.GONE
+        }
     }
 
     private fun themeModeIndex(): Int = when (themeMode) {
@@ -1122,23 +1140,26 @@ class MainActivity : AppCompatActivity() {
             setStatus("QR scan cancelled.")
             return
         }
+        setStatus("Reading QR code…")
         pairFromQr(raw)
     }
 
     private fun pairFromQr(raw: String) {
-        worker.execute {
+        pairWorker.execute {
+            var host = ""
+            var port = 0
             try {
                 val json = JSONObject(raw)
-                require(json.optString("app") == "speaktype") { "This is not a SpeakType QR code." }
-                val host = json.getString("host")
+                require(json.optString("app") == "speaktype") { "this is not a SpeakType QR code" }
+                host = json.getString("host")
                 val address = InetAddress.getByName(host)
                 require(address.isSiteLocalAddress || address.isLinkLocalAddress) {
-                    "The QR code does not contain a local PC address."
+                    "the QR code has no reachable LAN address ($host); connect the PC to Wi-Fi"
                 }
-                val port = json.getInt("port")
+                port = json.getInt("port")
                 val code = json.getString("code")
                 val fingerprint = json.getString("fingerprint").lowercase()
-                require(fingerprint.matches(Regex("[0-9a-f]{64}"))) { "The certificate fingerprint is invalid." }
+                require(fingerprint.matches(Regex("[0-9a-f]{64}"))) { "the certificate fingerprint is invalid" }
                 val response = postJson(
                     host,
                     port,
@@ -1158,7 +1179,23 @@ class MainActivity : AppCompatActivity() {
                     setStatus("Paired with your PC. Click a text field on the PC before speaking.")
                 }
             } catch (error: Exception) {
-                runOnUiThread { setStatus("Pairing failed: ${error.message ?: "connection error"}") }
+                val reason = error.message ?: "connection error"
+                val hint = when {
+                    reason.contains("pair_code_expired", ignoreCase = true) ->
+                        "That QR code expired or was already used. Tap “New QR code” on the PC and scan again."
+                    reason.contains("fingerprint", ignoreCase = true) ->
+                        "The PC certificate changed. Tap “New QR code” on the PC and scan again."
+                    reason.contains("LAN address", ignoreCase = true) || reason.contains("not a SpeakType", ignoreCase = true) ->
+                        "Pairing failed: $reason."
+                    host.isEmpty() ->
+                        "That is not a SpeakType pairing QR code. Scan the code on the PC’s Pair phone screen."
+                    reason.contains("HTTP", ignoreCase = true) ->
+                        "Pairing failed: $reason"
+                    else ->
+                        "Could not reach $host:$port. Keep both devices on the same Wi-Fi, allow SpeakType " +
+                            "in Windows Firewall, then scan a fresh QR code. ($reason)"
+                }
+                runOnUiThread { setStatus(hint) }
             }
         }
     }
@@ -1554,26 +1591,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setStatus(message: String) {
+        lastStatus = message
         if (::statusView.isInitialized) statusView.text = message
-        if (::statusLiveDot.isInitialized) {
-            val color = when {
-                message.startsWith("Listening") || message.startsWith("Speak now") ||
-                    message.contains("sent to your PC", ignoreCase = true) ||
-                    message.contains("Paired with") ||
-                    message.contains("already sent") -> Palette.SUCCESS
-                message.contains("failed", ignoreCase = true) ||
-                    message.contains("Could not") ||
-                    message.contains("No speech", ignoreCase = true) ||
-                    message.contains("No text was recognized") ||
-                    message.contains("Didn't hear", ignoreCase = true) ||
-                    message.contains("network error", ignoreCase = true) -> Palette.DANGER
-                message.contains("Checking") || message.contains("Sending") ||
-                    message.contains("Preparing") || message.contains("Finishing") ||
-                    message.contains("Downloading") || message.contains("Speech ended") ||
-                    message.contains("may be partially", ignoreCase = true) -> Palette.WARNING
-                else -> Palette.MUTED
-            }
-            statusLiveDot.setTextColor(color)
+        val color = when {
+            message.startsWith("Listening") || message.startsWith("Speak now") ||
+                message.contains("sent to your PC", ignoreCase = true) ||
+                message.contains("Paired with") ||
+                message.contains("already sent") -> Palette.SUCCESS
+            message.contains("failed", ignoreCase = true) ||
+                message.contains("Could not") ||
+                message.contains("expired", ignoreCase = true) ||
+                message.contains("not a SpeakType", ignoreCase = true) ||
+                message.contains("No speech", ignoreCase = true) ||
+                message.contains("No text was recognized") ||
+                message.contains("Didn't hear", ignoreCase = true) ||
+                message.contains("network error", ignoreCase = true) -> Palette.DANGER
+            message.contains("Checking") || message.contains("Reading") || message.contains("Sending") ||
+                message.contains("Preparing") || message.contains("Finishing") ||
+                message.contains("Downloading") || message.contains("Speech ended") ||
+                message.contains("may be partially", ignoreCase = true) -> Palette.WARNING
+            else -> Palette.MUTED
+        }
+        if (::statusLiveDot.isInitialized) statusLiveDot.setTextColor(color)
+        if (::pairStatusView.isInitialized) {
+            pairStatusView.text = message
+            pairStatusView.setTextColor(color)
+            syncPairStatusVisibility()
         }
     }
 
@@ -1607,6 +1650,7 @@ class MainActivity : AppCompatActivity() {
         micSession?.cancel()
         stopMicSession()
         worker.shutdownNow()
+        pairWorker.shutdownNow()
         super.onDestroy()
     }
 }
