@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed — phone app (1.7.9)
+
+- In-app updates now work end to end: the "VoiceBeam update available" notification is tappable (body or **Update now** action), opens the app and immediately downloads the APK inside the app, verifies its SHA-256, then opens the system installer; Android replaces the app and restarts it on the new build. If "install unknown apps" is not yet allowed, the app opens that switch once and resumes the update when you return.
+- Update checks run automatically on launch and whenever the app returns to the foreground (re-checked every 6 hours while open). A paired phone whose PC is unreachable now falls back to GitHub instead of skipping the check. GitHub releases without an asset digest fall back to the release's `SHA256SUMS.txt`. The downloaded APK's package name is verified before installing.
+
+
 ### Changed — rename
 
 - Renamed SpeakType to VoiceBeam across both apps, scripts, docs and CI: Windows executable `VoiceBeam.exe`, Python module `windows/voicebeam.py`, Android applicationId `com.ashiqe.voicebeam`, and GitHub repository `Ashiq3/voicebeam`. Windows settings and pairing data migrate automatically from `%LOCALAPPDATA%\SpeakType` and the legacy `SpeakType` autostart/firewall entries. Phone users updating from SpeakType builds install the new package once and re-pair by QR code; the phone still accepts legacy `speaktype` QR codes.

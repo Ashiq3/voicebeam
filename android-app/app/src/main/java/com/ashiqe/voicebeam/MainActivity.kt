@@ -3,6 +3,7 @@ package com.ashiqe.voicebeam
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -34,6 +35,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.WindowCompat
@@ -78,6 +80,11 @@ private const val SESSION_TIMEOUT_MS = 180_000L
 private const val MIC_TEST_SPEECH_PEAK = 100
 
 private const val UPDATE_APK_NAME = "voicebeam.apk"
+private const val UPDATE_CHANNEL = "voicebeam_updates"
+private const val NOTIFICATION_UPDATE_ID = 2001
+private const val EXTRA_UPDATE_NOW = "voicebeam.update_now"
+/** Re-check for builds published while the app stays open (foreground only). */
+private const val UPDATE_RECHECK_MS = 6 * 60 * 60 * 1000L
 internal const val PREFS_NAME = "speak_type"
 private const val KEY_ALIAS = "speak_type_connection_key"
 internal const val KEY_OUTPUT_MODE = "output_mode"
@@ -151,6 +158,12 @@ class MainActivity : AppCompatActivity() {
     private var availableUpdate: UpdateInfo? = null
     private var githubUpdateUrl: String? = null
     private var updateBusy = false
+    private var updateFromPc = false
+    // Set when the user tapped the update notification: install as soon as a build is found.
+    private var updateAfterCheck = false
+    // Set when we sent the user to allow installs; resume the update on return.
+    private var resumeUpdateAfterPermission = false
+    private var lastUpdateCheckAt = 0L
     private var holdMode: Boolean = true
     private var themeMode: String = DEFAULT_THEME
     private var currentPage: Int = 0
@@ -185,8 +198,11 @@ class MainActivity : AppCompatActivity() {
         createUpdateNotificationChannel()
         checkLink()
         requestNotificationPermission()
-        // Automatically look for a newer build on launch.
-        autoCheckForUpdate()
+        // Automatically look for a newer build on launch; a tap on the update notification
+        // asks the same check to install as soon as a newer build is found.
+        updateAfterCheck = intent?.getBooleanExtra(EXTRA_UPDATE_NOW, false) == true
+        intent?.removeExtra(EXTRA_UPDATE_NOW)
+        autoCheckForUpdate(silent = !updateAfterCheck)
         // Keep the shade control available: dictate from any app without returning here.
         DictationNotifications.ensureReady(this)
     }
@@ -244,6 +260,29 @@ class MainActivity : AppCompatActivity() {
         // Permission and engine choices can change in the phone settings while we are away.
         if (::permissionValue.isInitialized) refreshUi()
         checkLink()
+        // Back from the "install unknown apps" screen: finish the update the user asked for.
+        if (resumeUpdateAfterPermission) {
+            resumeUpdateAfterPermission = false
+            if (packageManager.canRequestPackageInstalls()) installFoundUpdate()
+        }
+        // Foreground re-check so a build published while the app stays open is not missed.
+        if (availableUpdate == null && System.currentTimeMillis() - lastUpdateCheckAt > UPDATE_RECHECK_MS) {
+            autoCheckForUpdate()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_UPDATE_NOW, false)) {
+            intent.removeExtra(EXTRA_UPDATE_NOW)
+            if (availableUpdate != null) {
+                installFoundUpdate()
+            } else {
+                updateAfterCheck = true
+                autoCheckForUpdate(silent = false)
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -254,9 +293,9 @@ class MainActivity : AppCompatActivity() {
     private fun createUpdateNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (manager.getNotificationChannel("voicebeam_updates") == null) {
+        if (manager.getNotificationChannel(UPDATE_CHANNEL) == null) {
             val channel = NotificationChannel(
-                "voicebeam_updates",
+                UPDATE_CHANNEL,
                 "App updates",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply { description = "Notifies when a newer VoiceBeam build is available." }
@@ -264,17 +303,56 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Tapping the update notification opens the app and starts the in-app download + install. */
+    private fun updatePendingIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+            putExtra(EXTRA_UPDATE_NOW, true)
+        }
+        return PendingIntent.getActivity(
+            this,
+            NOTIFICATION_UPDATE_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun notifyUpdateAvailable(info: UpdateInfo, fromPc: Boolean) {
         val source = if (fromPc) "your PC" else "GitHub"
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notification = androidx.core.app.NotificationCompat.Builder(this, "voicebeam_updates")
+        val tap = updatePendingIntent()
+        val notification = NotificationCompat.Builder(this, UPDATE_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("VoiceBeam update available")
-            .setContentText("A newer build (${info.size / 1024} KB) is on $source. Tap to install.")
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+            .setContentText("A newer build (${info.size / 1024} KB) is on $source. Tap to download and install.")
+            .setContentIntent(tap)
+            .addAction(0, "Update now", tap)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()
-        manager.notify(2001, notification)
+        manager.notify(NOTIFICATION_UPDATE_ID, notification)
+    }
+
+    private fun notifyUpdateDownloading() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(this, UPDATE_CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Downloading VoiceBeam update…")
+            .setContentText("The new build is downloading inside the app.")
+            .setContentIntent(updatePendingIntent())
+            .setOngoing(true)
+            .setProgress(0, 0, true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        manager.notify(NOTIFICATION_UPDATE_ID, notification)
+    }
+
+    private fun cancelUpdateNotification() {
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_UPDATE_ID)
     }
 
     private fun checkLink() {
@@ -1343,16 +1421,46 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onUpdateButton() {
-        val connection = SecureConnectionStore(this).load()
+        if (updateBusy) return
         if (availableUpdate != null) {
-            if (connection != null) installAvailableUpdate(connection) else installGitHubUpdate()
+            installFoundUpdate()
             return
         }
-        if (connection == null) {
+        if (SecureConnectionStore(this).load() == null) {
             checkGitHubUpdate(silent = false)
             return
         }
         checkPcUpdate(silent = false)
+    }
+
+    /** Downloads and installs the update already found, from whichever source reported it. */
+    private fun installFoundUpdate() {
+        if (availableUpdate == null || updateBusy) return
+        val connection = SecureConnectionStore(this).load()
+        when {
+            updateFromPc && connection != null -> installAvailableUpdate(connection)
+            githubUpdateUrl != null -> installGitHubUpdate()
+            connection != null -> installAvailableUpdate(connection)
+            else -> checkGitHubUpdate(silent = false)
+        }
+    }
+
+    /**
+     * Android only lets an app install an APK after the user grants "install unknown apps".
+     * Sends the user to that switch once and resumes the update when they come back.
+     */
+    private fun ensureInstallPermission(): Boolean {
+        if (packageManager.canRequestPackageInstalls()) return true
+        resumeUpdateAfterPermission = true
+        setStatus("Allow VoiceBeam to install updates, then come back to finish the update.")
+        try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            )
+        } catch (_: Exception) {
+            setStatus("Open Settings and allow installs from VoiceBeam, then tap Install update again.")
+        }
+        return false
     }
 
     private fun checkPcUpdate(silent: Boolean) {
@@ -1380,18 +1488,21 @@ class MainActivity : AppCompatActivity() {
                 }
                 runOnUiThread {
                     updateBusy = false
+                    lastUpdateCheckAt = System.currentTimeMillis()
                     availableUpdate = found
+                    if (found != null) updateFromPc = true
                     refreshUi()
-                    if (!silent) {
-                        setStatus(
-                            if (found != null) {
-                                "A newer build is on your PC (${found.size / 1024} KB). Tap Install update."
-                            } else {
-                                "The installed app already matches the build on your PC."
-                            }
-                        )
+                    if (found == null) {
+                        updateAfterCheck = false
+                        if (!silent) setStatus("The installed app already matches the build on your PC.")
+                    } else if (updateAfterCheck) {
+                        installFoundUpdate()
+                    } else {
+                        if (!silent) {
+                            setStatus("A newer build is on your PC (${found.size / 1024} KB). Tap Install update.")
+                        }
+                        notifyUpdateAvailable(found, fromPc = true)
                     }
-                    if (found != null) notifyUpdateAvailable(found, fromPc = true)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -1399,16 +1510,20 @@ class MainActivity : AppCompatActivity() {
                     refreshUi()
                     if (!silent) setStatus("Could not check for updates: ${error.message ?: "connection error"}")
                 }
+                // The PC may be asleep or off Wi-Fi: GitHub still has the latest build.
+                checkGitHubUpdate(silent = silent)
             }
         }
     }
 
-    private fun autoCheckForUpdate() {
+    private fun autoCheckForUpdate(silent: Boolean = true) {
         val connection = SecureConnectionStore(this).load()
-        if (connection != null && linkState == "connected") {
-            checkPcUpdate(silent = true)
-        } else if (connection == null) {
-            checkGitHubUpdate(silent = true)
+        when {
+            connection == null -> checkGitHubUpdate(silent = silent)
+            linkState == "connected" -> checkPcUpdate(silent = silent)
+            linkState == "unreachable" -> checkGitHubUpdate(silent = silent)
+            // Link check still running; it calls back here when it finishes.
+            else -> Unit
         }
     }
 
@@ -1429,20 +1544,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun installAvailableUpdate(connection: PcConnection) {
-        if (!packageManager.canRequestPackageInstalls()) {
-            setStatus("Allow VoiceBeam to install updates, then tap Install update again.")
-            try {
-                startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-                )
-            } catch (_: Exception) {
-                setStatus("Open Settings and allow installs from VoiceBeam.")
-            }
-            return
-        }
+        if (!ensureInstallPermission()) return
         updateBusy = true
         refreshUi()
         setStatus("Downloading the update from your PC…")
+        notifyUpdateDownloading()
         worker.execute {
             try {
                 val bytes = getBytes(
@@ -1471,6 +1577,7 @@ class MainActivity : AppCompatActivity() {
                     updateBusy = false
                     refreshUi()
                     setStatus("Update download failed: ${error.message ?: "connection error"}")
+                    availableUpdate?.let { notifyUpdateAvailable(it, fromPc = true) }
                 }
             }
         }
@@ -1496,17 +1603,25 @@ class MainActivity : AppCompatActivity() {
                 val release = JSONObject(responseText)
                 val assets = release.getJSONArray("assets")
                 var assetUrl: String? = null
+                var assetName: String? = null
                 var assetSha: String? = null
                 var assetSize: Long = 0
+                var sumsUrl: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
                     val name = asset.optString("name")
-                    if (name.endsWith(".apk")) {
+                    if (name.endsWith(".apk") && assetUrl == null) {
                         assetUrl = asset.optString("browser_download_url")
-                        assetSha = asset.optString("digest").removePrefix("sha256:")
+                        assetName = name
+                        assetSha = asset.optString("digest").removePrefix("sha256:").ifBlank { null }
                         assetSize = asset.optLong("size")
-                        break
+                    } else if (name == "SHA256SUMS.txt") {
+                        sumsUrl = asset.optString("browser_download_url")
                     }
+                }
+                // Older GitHub API responses omit asset digests; the release ships SHA256SUMS.txt.
+                if (assetUrl != null && assetSha == null && sumsUrl != null && assetName != null) {
+                    assetSha = fetchSha256FromSums(sumsUrl, assetName)
                 }
                 val installed = installedApkSha256()
                 val found = if (assetUrl != null && assetSha != null && assetSha != installed) {
@@ -1514,11 +1629,20 @@ class MainActivity : AppCompatActivity() {
                 } else null
                 runOnUiThread {
                     updateBusy = false
+                    lastUpdateCheckAt = System.currentTimeMillis()
                     availableUpdate = found
+                    if (found != null) updateFromPc = false
                     githubUpdateUrl = assetUrl
                     refreshUi()
-                    if (found != null) notifyUpdateAvailable(found, fromPc = false)
-                    if (!silent) setStatus(if (found != null) "A newer build is on GitHub. Tap Install update." else "Already up to date.")
+                    if (found == null) {
+                        updateAfterCheck = false
+                        if (!silent) setStatus("Already up to date.")
+                    } else if (updateAfterCheck) {
+                        installFoundUpdate()
+                    } else {
+                        notifyUpdateAvailable(found, fromPc = false)
+                        if (!silent) setStatus("A newer build is on GitHub. Tap Install update.")
+                    }
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -1530,15 +1654,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Reads the expected APK digest from the release's SHA256SUMS.txt when the API omits it. */
+    private fun fetchSha256FromSums(url: String, apkName: String): String? = try {
+        val connection = (URL(url).openConnection() as HttpsURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("User-Agent", "VoiceBeam")
+        }
+        val text = connection.inputStream.use { it.bufferedReader().readText() }
+        connection.disconnect()
+        text.lineSequence().map { it.trim() }.firstOrNull { it.endsWith(apkName) }
+            ?.substringBefore(' ')?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+    } catch (_: Exception) {
+        null
+    }
+
     private fun installGitHubUpdate() {
         val url = githubUpdateUrl ?: return
+        if (!ensureInstallPermission()) return
         val expected = availableUpdate?.sha256
         updateBusy = true
         refreshUi()
         setStatus("Downloading the update from GitHub…")
+        notifyUpdateDownloading()
         worker.execute {
             try {
-                val bytes = URL(url).openStream().use { it.readBytes() }
+                val connection = (URL(url).openConnection() as HttpsURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 60_000
+                    setRequestProperty("User-Agent", "VoiceBeam")
+                }
+                val bytes = connection.inputStream.use { it.readBytes() }
+                connection.disconnect()
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 if (expected != null && digest != expected) {
@@ -1557,6 +1704,7 @@ class MainActivity : AppCompatActivity() {
                     updateBusy = false
                     refreshUi()
                     setStatus("Update download failed: ${error.message ?: "connection error"}")
+                    availableUpdate?.let { notifyUpdateAvailable(it, fromPc = false) }
                 }
             }
         }
@@ -1565,20 +1713,33 @@ class MainActivity : AppCompatActivity() {
     private fun launchInstaller(file: File) {
         // Android rejects a downgrade with a bare "App not installed"; catch it here instead.
         val archive = packageManager.getPackageArchiveInfo(file.absolutePath, 0)
-        if (archive != null) {
-            val installed = packageManager.getPackageInfo(packageName, 0)
-            val archiveCode = PackageInfoCompat.getLongVersionCode(archive)
-            val installedCode = PackageInfoCompat.getLongVersionCode(installed)
-            if (archiveCode < installedCode) {
-                file.delete()
-                availableUpdate = null
-                refreshUi()
-                setStatus(
-                    "That build (version $archiveCode) is older than the installed app " +
-                        "(version $installedCode), so it was not installed."
-                )
-                return
-            }
+        if (archive == null) {
+            file.delete()
+            cancelUpdateNotification()
+            setStatus("The downloaded update could not be read. Tap Install update to try again.")
+            return
+        }
+        if (archive.packageName != packageName) {
+            file.delete()
+            availableUpdate = null
+            cancelUpdateNotification()
+            refreshUi()
+            setStatus("The downloaded file is not a VoiceBeam build, so it was not installed.")
+            return
+        }
+        val installed = packageManager.getPackageInfo(packageName, 0)
+        val archiveCode = PackageInfoCompat.getLongVersionCode(archive)
+        val installedCode = PackageInfoCompat.getLongVersionCode(installed)
+        if (archiveCode < installedCode) {
+            file.delete()
+            availableUpdate = null
+            cancelUpdateNotification()
+            refreshUi()
+            setStatus(
+                "That build (version $archiveCode) is older than the installed app " +
+                    "(version $installedCode), so it was not installed."
+            )
+            return
         }
         try {
             val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
@@ -1587,7 +1748,8 @@ class MainActivity : AppCompatActivity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(intent)
-            setStatus("Confirm the install in the system dialog.")
+            cancelUpdateNotification()
+            setStatus("Confirm the install in the system dialog. VoiceBeam reopens on the new build.")
         } catch (error: Exception) {
             setStatus("Could not open the installer: ${error.message ?: "no installer available"}")
         }
