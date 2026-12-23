@@ -4,7 +4,7 @@ All notable changes to VoiceBeam are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). This project uses semantic versioning for the Android `versionName` and the `vX.Y.Z` git tags.
 
-## [Unreleased]
+## [v1.7.9] - 2026-12-24
 
 ### Changed — phone app (1.7.9)
 
