@@ -10,7 +10,7 @@ if str(WINDOWS_DIR) not in sys.path:
     sys.path.insert(0, str(WINDOWS_DIR))
 
 from settings import AppSettings
-from speaktype import SpeakTypeService
+from voicebeam import VoiceBeamService
 
 
 class CallbackFlowTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class CallbackFlowTests(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.addCleanup(self._td.cleanup)
         self.app_dir = Path(self._td.name)
-        self.service = SpeakTypeService(
+        self.service = VoiceBeamService(
             AppSettings(),
             app_dir_path=self.app_dir,
             release_sources=(),

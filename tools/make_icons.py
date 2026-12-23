@@ -1,13 +1,13 @@
-"""Generate every SpeakType icon from one drawing.
+"""Generate every VoiceBeam icon from one drawing.
 
 Run from the repository root:
 
     windows/.venv/Scripts/python.exe tools/make_icons.py
 
 Outputs
-    windows/assets/speaktype.ico    Windows exe, window and shortcut icon (16-256 px)
-    windows/assets/speaktype.png    Tray + window bitmap (256 px)
-    windows/assets/speaktype-512.png
+    windows/assets/voicebeam.ico    Windows exe, window and shortcut icon (16-256 px)
+    windows/assets/voicebeam.png    Tray + window bitmap (256 px)
+    windows/assets/voicebeam-512.png
     docs/logo.png                   README wordmark
     android-app/app/src/main/res/mipmap-*/ic_launcher.png        legacy launcher
     android-app/app/src/main/res/mipmap-*/ic_launcher_round.png  legacy round
@@ -190,7 +190,7 @@ class _Bytes:
         return len(self.data)
 
 
-def _wordmark(icon: Image.Image, text: str = "SpeakType") -> Image.Image:
+def _wordmark(icon: Image.Image, text: str = "VoiceBeam") -> Image.Image:
     from PIL import ImageFont
 
     height = 256
@@ -220,13 +220,13 @@ def main() -> int:
     for directory in (windows_assets, android_res, docs):
         directory.mkdir(parents=True, exist_ok=True)
 
-    _mark(1024).save(windows_assets / "speaktype.png")
-    _mark(512).save(windows_assets / "speaktype-512.png")
+    _mark(1024).save(windows_assets / "voicebeam.png")
+    _mark(512).save(windows_assets / "voicebeam-512.png")
     # The tray asks for 16 px; a 32 px source downsamples far better than the 256 px one.
-    _mark(32).save(windows_assets / "speaktype-tray.png")
+    _mark(32).save(windows_assets / "voicebeam-tray.png")
 
     _write_ico(
-        windows_assets / "speaktype.ico",
+        windows_assets / "voicebeam.ico",
         [_mark(size) for size in (16, 24, 32, 48, 64, 128, 256)],
     )
 
@@ -244,9 +244,9 @@ def main() -> int:
 
     print("wrote icons:")
     for path in (
-        windows_assets / "speaktype.ico",
-        windows_assets / "speaktype.png",
-        windows_assets / "speaktype-tray.png",
+        windows_assets / "voicebeam.ico",
+        windows_assets / "voicebeam.png",
+        windows_assets / "voicebeam-tray.png",
         docs / "logo.png",
         android_res / "mipmap-xxxhdpi" / "ic_launcher.png",
         foreground_dir / "ic_launcher_foreground.png",

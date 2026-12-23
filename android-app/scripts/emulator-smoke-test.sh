@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-package_name="com.ashiqe.voicetopc"
+package_name="com.ashiqe.voicebeam"
 apk_path="app/build/outputs/apk/debug/app-debug.apk"
 log_path="app/build/outputs/apk/debug/emulator-smoke-test.log"
 mkdir -p "$(dirname "$log_path")"
@@ -23,9 +23,9 @@ if ! adb shell pidof "$package_name" >/dev/null 2>&1; then
   exit 1
 fi
 
-adb shell uiautomator dump /sdcard/speaktype-window.xml >/dev/null
-adb pull /sdcard/speaktype-window.xml "$RUNNER_TEMP/speaktype-window.xml" >/dev/null
-read -r tap_x tap_y < <(python3 - "$RUNNER_TEMP/speaktype-window.xml" <<'PY'
+adb shell uiautomator dump /sdcard/voicebeam-window.xml >/dev/null
+adb pull /sdcard/voicebeam-window.xml "$RUNNER_TEMP/voicebeam-window.xml" >/dev/null
+read -r tap_x tap_y < <(python3 - "$RUNNER_TEMP/voicebeam-window.xml" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as ET

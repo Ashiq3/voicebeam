@@ -1,4 +1,4 @@
-# SpeakType — agent operating brief
+# VoiceBeam — agent operating brief
 
 Two independent apps in one repo: `windows/` (Python 3.11+ desktop tray app) and `android-app/`
 (Kotlin, minSdk 26 / targetSdk 36). They pair over local Wi-Fi and speak one HTTPS contract;
@@ -6,7 +6,7 @@ a change to the wire protocol must keep both sides in sync (see `docs/API.md`).
 
 ## Critical rules
 - Never change the Android signing key. Every build uses the committed fixed key
-  `android-app/app/keystore/speaktype-debug.jks`; a different key forces an uninstall and drops
+  `android-app/app/keystore/voicebeam-debug.jks`; a different key forces an uninstall and drops
   the phone pairing.
 - Never commit a release keystore or build artifacts (`dist/`, `build/`, `*.apk`). Only the shared
   debug key is tracked; release keys come from GitHub Secrets (see `RELEASING.md`).
@@ -18,7 +18,7 @@ Uses a private `.venv`, not global Python. Run these from `windows/` on Windows 
 - First-time setup (creates `.venv`, installs deps, launches): `setup.bat`
 - Run the app: `run.bat`
 - Tests: `.venv\Scripts\python.exe -m pytest tests/ -q`
-- Build standalone exe (requires `setup.bat` first): `build-exe.bat` → `dist\SpeakType.exe`
+- Build standalone exe (requires `setup.bat` first): `build-exe.bat` → `dist\VoiceBeam.exe`
 
 ## Android (`android-app/`)
 Requires JDK 17+ and Android SDK platform 36. Run from `android-app/` on Windows.

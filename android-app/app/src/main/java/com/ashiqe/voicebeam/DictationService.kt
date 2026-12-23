@@ -1,4 +1,4 @@
-package com.ashiqe.voicetopc
+package com.ashiqe.voicebeam
 
 import android.Manifest
 import android.app.Notification
@@ -117,7 +117,7 @@ class DictationService : Service() {
             return
         }
         if (SecureConnectionStore(this).load() == null) {
-            finishSession("Not paired with a PC. Open SpeakType to pair.")
+            finishSession("Not paired with a PC. Open VoiceBeam to pair.")
             return
         }
 
@@ -207,7 +207,7 @@ class DictationService : Service() {
     private fun sendTranscript(transcript: String) {
         val connection = SecureConnectionStore(this).load()
         if (connection == null) {
-            finishSession("Not paired with a PC. Open SpeakType to pair.")
+            finishSession("Not paired with a PC. Open VoiceBeam to pair.")
             return
         }
         state = State.SENDING
@@ -280,7 +280,7 @@ class DictationService : Service() {
         val toggleAction = if (canStop) ACTION_STOP else ACTION_START
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mic)
-            .setContentTitle("SpeakType")
+            .setContentTitle("VoiceBeam")
             .setContentText(contentText)
             .setStyle(Notification.BigTextStyle().bigText(contentText))
             .setOngoing(true)
@@ -363,12 +363,12 @@ class DictationService : Service() {
     }
 
     companion object {
-        const val ACTION_START = "com.ashiqe.voicetopc.action.START"
-        const val ACTION_STOP = "com.ashiqe.voicetopc.action.STOP"
-        const val ACTION_CANCEL = "com.ashiqe.voicetopc.action.CANCEL"
+        const val ACTION_START = "com.ashiqe.voicebeam.action.START"
+        const val ACTION_STOP = "com.ashiqe.voicebeam.action.STOP"
+        const val ACTION_CANCEL = "com.ashiqe.voicebeam.action.CANCEL"
 
         /** One-tap dictation from the notification shade; finalizes without a second tap. */
-        const val ACTION_QUICK = "com.ashiqe.voicetopc.action.QUICK"
+        const val ACTION_QUICK = "com.ashiqe.voicebeam.action.QUICK"
 
         private const val CHANNEL_ID = "dictation"
         private const val NOTIFICATION_ID = 1001
@@ -382,7 +382,7 @@ class DictationService : Service() {
         private const val FINISHING_TEXT = "Finishing…"
         private const val SENDING_TEXT = "Sending…"
         private const val MISSING_MIC_MESSAGE =
-            "Microphone permission is required. Tap to open SpeakType and allow it."
+            "Microphone permission is required. Tap to open VoiceBeam and allow it."
 
         /** On-device recognition finalizes quickly; the timeout only guards a stuck recognizer. */
         private const val FINALIZE_TIMEOUT_MS = 15_000L
@@ -469,7 +469,7 @@ class DictationService : Service() {
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return
                 val notification = Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_mic)
-                    .setContentTitle("SpeakType")
+                    .setContentTitle("VoiceBeam")
                     .setContentText(message)
                     .setStyle(Notification.BigTextStyle().bigText(message))
                     .setAutoCancel(true)

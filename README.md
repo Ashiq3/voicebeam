@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="docs/logo.png" alt="SpeakType" width="280">
+<img src="docs/logo.png" alt="VoiceBeam" width="280">
 
-# SpeakType
+# VoiceBeam
 
 **Speak. See it typed.**
 
 Dictate on your Android phone and watch the text appear in the focused window on your Windows PC — over your own Wi-Fi. No cloud relay, no clipboard, no account.
 
-[![CI](https://github.com/foysalkhan288-rgb/voice-to-pc/actions/workflows/ci.yml/badge.svg)](https://github.com/foysalkhan288-rgb/voice-to-pc/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/foysalkhan288-rgb/voice-to-pc)](https://github.com/foysalkhan288-rgb/voice-to-pc/releases/latest)
+[![CI](https://github.com/Ashiq3/voicebeam/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashiq3/voicebeam/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Ashiq3/voicebeam)](https://github.com/Ashiq3/voicebeam/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
@@ -24,7 +24,7 @@ Dictate on your Android phone and watch the text appear in the focused window on
 | <img src="docs/screenshots/dark-home.png" width="260"> | <img src="docs/screenshots/dark-listening.png" width="260"> | <img src="docs/screenshots/desktop-dark.png" width="420"> |
 | <img src="docs/screenshots/light-home.png" width="260"> | <img src="docs/screenshots/dark-settings.png" width="260"> | <img src="docs/screenshots/desktop-light.png" width="420"> |
 
-## Why SpeakType
+## Why VoiceBeam
 
 - **Private by design.** Audio never goes to the PC. With an offline language pack installed, recognition runs entirely on the phone; only recognized text travels, over HTTPS pinned to your PC's certificate fingerprint, on your local network only.
 - **No cloud, no account, no telemetry.** The developer runs no server. Pairing is a QR code between your two devices.
@@ -52,10 +52,10 @@ Dictate on your Android phone and watch the text appear in the focused window on
 
 ## Install
 
-Grab the latest build from [**Releases**](https://github.com/foysalkhan288-rgb/voice-to-pc/releases/latest): `SpeakType.exe`, `app-debug.apk`, `app-release.apk`, and `SHA256SUMS.txt`.
+Grab the latest build from [**Releases**](https://github.com/Ashiq3/voicebeam/releases/latest): `VoiceBeam.exe`, `app-debug.apk`, `app-release.apk`, and `SHA256SUMS.txt`.
 
-1. **Windows** — run `SpeakType.exe`. On first launch it registers autostart and asks once to allow phone connections through the firewall; answer **Yes** and confirm the administrator prompt.
-2. **Android** (8.0+) — install `app-debug.apk` (allow installing unknown apps when asked) and open **SpeakType**.
+1. **Windows** — run `VoiceBeam.exe`. On first launch it registers autostart and asks once to allow phone connections through the firewall; answer **Yes** and confirm the administrator prompt.
+2. **Android** (8.0+) — install `app-debug.apk` (allow installing unknown apps when asked) and open **VoiceBeam**.
 3. **Pair** — on the PC open **Pair phone**, scan the QR code with the phone, then click the target text field on the PC and hold the big button to talk.
 
 Both devices must be on the same Wi-Fi network. Prefer to build it yourself? See [Build from source](#build-from-source).
@@ -90,7 +90,7 @@ The PC serves only local-network clients, caps request bodies, and persists deli
 ```batch
 setup.bat          :: creates .venv, installs deps, launches
 run.bat            :: later runs, no console window
-build-exe.bat      :: standalone dist\SpeakType.exe
+build-exe.bat      :: standalone dist\VoiceBeam.exe
 .venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
@@ -106,7 +106,7 @@ Every icon (exe, tray, window, launcher) is generated from one drawing: after ch
 ## Updating
 
 - **Phone** — the Talk screen shows an update card when a newer build exists (served by your PC, or GitHub Releases when unpaired); tap it to install through the system installer. Settings → *Check for app update* does the same on demand.
-- **Windows** — download the new `SpeakType.exe` from Releases and run it; your pairing and settings carry over.
+- **Windows** — download the new `VoiceBeam.exe` from Releases and run it; your pairing and settings carry over.
 
 Release mechanics, signing, and the versioning rules live in [RELEASING.md](RELEASING.md).
 

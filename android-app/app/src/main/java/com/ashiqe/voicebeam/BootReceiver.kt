@@ -1,4 +1,4 @@
-package com.ashiqe.voicetopc
+package com.ashiqe.voicebeam
 
 import android.content.BroadcastReceiver
 import android.content.Context

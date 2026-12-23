@@ -12,7 +12,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-import speaktype as helper
+import voicebeam as helper
 from settings import AppSettings
 
 
@@ -48,9 +48,9 @@ class ServiceTests(unittest.TestCase):
         self.typed.append((text, delay_ms))
         return len(text.encode("utf-16-le"))
 
-    def _make_service(self, **overrides) -> helper.SpeakTypeService:
+    def _make_service(self, **overrides) -> helper.VoiceBeamService:
         settings = AppSettings(port=0, **overrides)
-        service = helper.SpeakTypeService(
+        service = helper.VoiceBeamService(
             settings,
             app_dir_path=Path(self._temporary.name),
             release_sources=(),  # no build detection; tests publish the APK explicitly
@@ -60,7 +60,7 @@ class ServiceTests(unittest.TestCase):
         return service
 
     @staticmethod
-    def _port_of(service: helper.SpeakTypeService) -> int:
+    def _port_of(service: helper.VoiceBeamService) -> int:
         return service.server.server_address[1]
 
     def _request(
@@ -96,6 +96,10 @@ class ServiceTests(unittest.TestCase):
         )
         self.assertEqual(status, 401)
         self.assertEqual(payload["error"], "not_paired")
+
+    def test_pairing_payload_identifies_voicebeam(self) -> None:
+        service = self._make_service()
+        self.assertEqual(service.new_pairing()["app"], "voicebeam")
 
     def test_pairing_then_send_types_text(self) -> None:
         service = self._make_service()
@@ -278,9 +282,9 @@ class ServiceTests(unittest.TestCase):
             archive.writestr("classes.dex", tag * (80 * 1024))
         return path.read_bytes()
 
-    def _make_publishing_service(self, sources) -> helper.SpeakTypeService:
+    def _make_publishing_service(self, sources) -> helper.VoiceBeamService:
         app_dir = Path(self._temporary.name) / "app"
-        service = helper.SpeakTypeService(
+        service = helper.VoiceBeamService(
             AppSettings(port=0), app_dir_path=app_dir, release_sources=tuple(sources)
         )
         self.addCleanup(service.stop)

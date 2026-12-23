@@ -25,7 +25,7 @@ android-app/.kotlin/
 
 # Keystores - only the shared debug key is tracked; release keys must never be committed
 android-app/app/keystore/*.jks
-!android-app/app/keystore/speaktype-debug.jks
+!android-app/app/keystore/voicebeam-debug.jks
 *.keystore
 
 # Release checksums

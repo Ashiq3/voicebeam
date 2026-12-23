@@ -6,11 +6,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
-    namespace = "com.ashiqe.voicetopc"
+    namespace = "com.ashiqe.voicebeam"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.ashiqe.voicetopc"
+        applicationId = "com.ashiqe.voicebeam"
         minSdk = 26
         targetSdk = 36
         versionCode = 33
@@ -21,7 +21,7 @@ android {
     // key matches, so a per-run key forced an uninstall (and a lost pairing) after each build.
     signingConfigs {
         getByName("debug") {
-            storeFile = file("keystore/speaktype-debug.jks")
+            storeFile = file("keystore/voicebeam-debug.jks")
             storePassword = "voicetopc"
             keyAlias = "voicetopc"
             keyPassword = "voicetopc"
@@ -37,7 +37,7 @@ android {
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
             } else {
-                storeFile = file("keystore/speaktype-debug.jks")
+                storeFile = file("keystore/voicebeam-debug.jks")
                 storePassword = "voicetopc"
                 keyAlias = "voicetopc"
                 keyPassword = "voicetopc"

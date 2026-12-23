@@ -1,20 +1,24 @@
 # Changelog
 
-All notable changes to SpeakType are documented here.
+All notable changes to VoiceBeam are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). This project uses semantic versioning for the Android `versionName` and the `vX.Y.Z` git tags.
 
 ## [Unreleased]
 
+### Changed — rename
+
+- Renamed SpeakType to VoiceBeam across both apps, scripts, docs and CI: Windows executable `VoiceBeam.exe`, Python module `windows/voicebeam.py`, Android applicationId `com.ashiqe.voicebeam`, and GitHub repository `Ashiq3/voicebeam`. Windows settings and pairing data migrate automatically from `%LOCALAPPDATA%\SpeakType` and the legacy `SpeakType` autostart/firewall entries. Phone users updating from SpeakType builds install the new package once and re-pair by QR code; the phone still accepts legacy `speaktype` QR codes.
+
 ### Changed — PC app (1.3.2)
 
-- Windows sign-in now starts SpeakType in the tray only — the dashboard window no longer opens on boot. The **Start minimized** setting still controls manual launches.
+- Windows sign-in now starts VoiceBeam in the tray only — the dashboard window no longer opens on boot. The **Start minimized** setting still controls manual launches.
 
 ## [v1.7.8] - 2026-12-03
 
 ### Fixed — phone app
 
-- Long dictation no longer drops or duplicates text at chained segment boundaries. When a chained recognition segment ends with no match, a timeout, a transient recognizer error, or a watchdog restart, SpeakType now commits the last partial transcript before continuing so words heard just before the boundary are preserved. If the recognizer hangs after an explicit stop or finalization, the watchdog now delivers the captured text instead of waiting.
+- Long dictation no longer drops or duplicates text at chained segment boundaries. When a chained recognition segment ends with no match, a timeout, a transient recognizer error, or a watchdog restart, VoiceBeam now commits the last partial transcript before continuing so words heard just before the boundary are preserved. If the recognizer hangs after an explicit stop or finalization, the watchdog now delivers the captured text instead of waiting.
 
 ### Fixed — QR pairing
 
@@ -24,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed — phone app
 
-- Long dictation now captures the whole utterance. The phone's speech recognizer only handles short fragments, so SpeakType keeps re-listening and joins every fragment instead of stopping after the first few words. Speaking for 30–60 seconds or longer now types everything, in both Hold and Tap mode.
+- Long dictation now captures the whole utterance. The phone's speech recognizer only handles short fragments, so VoiceBeam keeps re-listening and joins every fragment instead of stopping after the first few words. Speaking for 30–60 seconds or longer now types everything, in both Hold and Tap mode.
 
 ## [v1.7.6] - 2026-11-12
 
@@ -129,7 +133,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - Settings > Speech now has a Microphone access row (grant the permission or open the app's permission settings), a Speech engine picker that cycles through every recognition service installed on the phone, and a shortcut to the phone's own speech settings for enabling services or downloading offline languages.
-- When the chosen engine rejects a request before any audio is heard, SpeakType now retries with the other language, then the on-device engine, then any other installed recognition service.
+- When the chosen engine rejects a request before any audio is heard, VoiceBeam now retries with the other language, then the on-device engine, then any other installed recognition service.
 
 ### Changed
 
@@ -192,7 +196,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- Rebrand to SpeakType and rename the Windows helper to `windows`; fix the GitHub APK build (`36200b1`).
+- Rebrand to VoiceBeam and rename the Windows helper to `windows`; fix the GitHub APK build (`36200b1`).
 - Simplify Actions to a green APK build (remove emulator gating) (`5c9e3cc`).
 - Bump `appcompat` to 1.8.0, `customtkinter` to >=6.0.0; repo description/topics/homepage set to the `latest` release.
 

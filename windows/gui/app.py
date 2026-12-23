@@ -20,11 +20,11 @@ from gui.theme import (
 )
 from gui.widgets import Dot, StatusPill, overline_label
 from settings import AppSettings
-from speaktype import (
+from voicebeam import (
     APP_DIR,
     APP_NAME,
     DEVICE_NAME,
-    SpeakTypeService,
+    VoiceBeamService,
     asset_path,
     firewall_rule_present,
     local_ipv4_address,
@@ -45,13 +45,13 @@ NAV_ITEMS: tuple[tuple[str, str, type[BasePage]], ...] = (
 class VoiceToPcApp:
     root: ctk.CTk
     settings: AppSettings
-    service: SpeakTypeService
+    service: VoiceBeamService
     pages: dict[str, BasePage]
 
     def __init__(self, start_minimized: bool = False) -> None:
         self.settings = AppSettings.load()
         apply_theme(self.settings.theme)
-        self.service = SpeakTypeService(self.settings)
+        self.service = VoiceBeamService(self.settings)
         self.service.on_event = self._on_service_event
         self.service.notifier = self._notify
         self.service.state.preview_callback = self._on_preview
@@ -84,8 +84,8 @@ class VoiceToPcApp:
         except OSError as exc:
             messagebox.showerror(
                 APP_NAME,
-                f"SpeakType could not listen on port {self.settings.port}: {exc}\n\n"
-                "Another program may be using it. Change the port in Settings, then start SpeakType.",
+                f"VoiceBeam could not listen on port {self.settings.port}: {exc}\n\n"
+                "Another program may be using it. Change the port in Settings, then start VoiceBeam.",
             )
         try:
             set_autostart(self.settings.start_with_windows)
@@ -125,7 +125,7 @@ class VoiceToPcApp:
                 pass
             if messagebox.askyesno(
                 APP_NAME,
-                "Your phone cannot reach this PC until Windows Firewall allows SpeakType.\n\n"
+                "Your phone cannot reach this PC until Windows Firewall allows VoiceBeam.\n\n"
                 "Allow it now? Windows will ask you to confirm.",
             ):
                 self.fix_firewall()
@@ -169,12 +169,12 @@ class VoiceToPcApp:
     def _apply_window_icon(self) -> None:
         """Title-bar and taskbar icon; the .ico carries every size Windows asks for."""
         try:
-            self.root.iconbitmap(str(asset_path("speaktype.ico")))
+            self.root.iconbitmap(str(asset_path("voicebeam.ico")))
             return
         except Exception:
             pass
         try:
-            photo = ImageTk.PhotoImage(Image.open(asset_path("speaktype.png")))
+            photo = ImageTk.PhotoImage(Image.open(asset_path("voicebeam.png")))
             self.root.iconphoto(True, photo)
             self._window_icon_photo = photo  # keep a reference or Tk drops it
         except Exception:
@@ -338,7 +338,7 @@ class VoiceToPcApp:
             self.service.stop()
             self.service.start()
         except OSError as exc:
-            messagebox.showerror(APP_NAME, f"Could not restart SpeakType: {exc}")
+            messagebox.showerror(APP_NAME, f"Could not restart VoiceBeam: {exc}")
         self.refresh_status()
         for page in self.pages.values():
             page.on_settings_changed()
@@ -403,7 +403,7 @@ class VoiceToPcApp:
 
     def _tray_image(self) -> Image.Image:
         try:
-            return Image.open(asset_path("speaktype-tray.png")).convert("RGBA")
+            return Image.open(asset_path("voicebeam-tray.png")).convert("RGBA")
         except Exception:
             # Drawn fallback so a missing asset can never leave the tray blank.
             image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -420,7 +420,7 @@ class VoiceToPcApp:
             pystray.MenuItem("Pair phone…", self._tray_pair),
             pystray.MenuItem("Quit", self._tray_quit),
         )
-        return pystray.Icon("speaktype", image, APP_NAME, menu)
+        return pystray.Icon("voicebeam", image, APP_NAME, menu)
 
     def _tray_show(self, icon=None, item=None) -> None:
         self.root.after(0, self.show_window)

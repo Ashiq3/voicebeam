@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import speaktype as helper
+import voicebeam as helper
 from settings import AppSettings
 
 
@@ -36,9 +36,9 @@ class TextEndpointTests(unittest.TestCase):
         helper.type_unicode_text = self.original_type
         self._temporary.cleanup()
 
-    def _make_service(self) -> helper.SpeakTypeService:
+    def _make_service(self) -> helper.VoiceBeamService:
         settings = AppSettings(port=0)
-        service = helper.SpeakTypeService(
+        service = helper.VoiceBeamService(
             settings,
             app_dir_path=Path(self._temporary.name),
             release_sources=(),
@@ -48,7 +48,7 @@ class TextEndpointTests(unittest.TestCase):
         return service
 
     @staticmethod
-    def _port_of(service: helper.SpeakTypeService) -> int:
+    def _port_of(service: helper.VoiceBeamService) -> int:
         return service.server.server_address[1]
 
     def _request(
@@ -69,7 +69,7 @@ class TextEndpointTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def _paired_service(self) -> tuple[helper.SpeakTypeService, int, str]:
+    def _paired_service(self) -> tuple[helper.VoiceBeamService, int, str]:
         service = self._make_service()
         port = self._port_of(service)
         pairing = service.new_pairing()

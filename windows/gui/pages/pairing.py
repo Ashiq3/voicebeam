@@ -21,7 +21,7 @@ from gui.widgets import (
     styled_button,
     value_label,
 )
-from speaktype import PAIR_TTL_SECONDS
+from voicebeam import PAIR_TTL_SECONDS
 
 
 class PairingPage(BasePage):
@@ -139,7 +139,7 @@ class PairingPage(BasePage):
     def new_code(self) -> None:
         service = self.app.service
         if not service.is_running:
-            self.app.toast("Start SpeakType before pairing.")
+            self.app.toast("Start VoiceBeam before pairing.")
             return
         self.payload = service.new_pairing()
         self.expires_at = time.monotonic() + PAIR_TTL_SECONDS
@@ -159,7 +159,7 @@ class PairingPage(BasePage):
     def unpair(self) -> None:
         if not self.app.service.paired():
             return
-        if not messagebox.askyesno("SpeakType", "Unpair the phone? Dictation stops until you pair again."):
+        if not messagebox.askyesno("VoiceBeam", "Unpair the phone? Dictation stops until you pair again."):
             return
         self.app.service.unpair()
         self.app.refresh_status()

@@ -1,4 +1,4 @@
-package com.ashiqe.voicetopc.ui
+package com.ashiqe.voicebeam.ui
 
 import android.animation.ValueAnimator
 import android.content.Context

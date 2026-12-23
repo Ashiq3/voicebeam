@@ -1,4 +1,4 @@
-package com.ashiqe.voicetopc
+package com.ashiqe.voicebeam
 
 import android.content.Context
 import android.content.Intent
@@ -130,7 +130,7 @@ internal class SpeechSession(
         this.callback = callback
         val connection = SecureConnectionStore(context).load()
         if (connection == null) {
-            fail(callback, "Not paired with a PC. Open SpeakType to pair.")
+            fail(callback, "Not paired with a PC. Open VoiceBeam to pair.")
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -413,7 +413,7 @@ internal class SpeechSession(
         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
             "Speech recognition has no offline pack for this language and no internet. Install the offline pack in your phone's speech settings, or connect to the internet."
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-            "Microphone permission is required. Tap to open SpeakType and allow it."
+            "Microphone permission is required. Tap to open VoiceBeam and allow it."
         SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
             "The phone's speech recognizer is busy. Wait a moment and try again."
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->

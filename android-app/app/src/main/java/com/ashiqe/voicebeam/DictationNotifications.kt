@@ -1,4 +1,4 @@
-package com.ashiqe.voicetopc
+package com.ashiqe.voicebeam
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -21,7 +21,7 @@ import android.os.Build
 object DictationNotifications {
 
     /** Action sent by the Hide button; the receiver below turns it into [dismiss]. */
-    internal const val ACTION_HIDE_READY = "com.ashiqe.voicetopc.action.HIDE_READY"
+    internal const val ACTION_HIDE_READY = "com.ashiqe.voicebeam.action.HIDE_READY"
 
     /** Set when the user hid the ready notification; survives service restarts and reboots. */
     private const val KEY_READY_HIDDEN = "ready_hidden"
@@ -35,7 +35,7 @@ object DictationNotifications {
     private const val REQUEST_OPEN = 21
     private const val REQUEST_HIDE = 22
 
-    private const val TITLE = "SpeakType"
+    private const val TITLE = "VoiceBeam"
     private const val READY_TEXT = "Tap Talk to dictate from any app"
 
     /**
