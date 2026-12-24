@@ -33,7 +33,9 @@ android {
         // for release tasks while leaving local `assembleDebug` free of any keystore need.
         create("release") {
             val storeFilePath = System.getenv("KEYSTORE_FILE")
-            val candidate = if (!storeFilePath.isNullOrBlank()) file(storeFilePath) else null
+            // CI restores the keystore to android-app/app/keystore/ and passes a path relative
+            // to the Gradle root (android-app/), not to this module directory (android-app/app/).
+            val candidate = if (!storeFilePath.isNullOrBlank()) rootProject.file(storeFilePath) else null
             if (candidate != null && candidate.exists()) {
                 storeType = "PKCS12"
                 storeFile = candidate
