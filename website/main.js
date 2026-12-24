@@ -1,200 +1,380 @@
 (() => {
   "use strict";
+
   const $ = (id) => document.getElementById(id);
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // ----- Nav: scrolled state + mobile menu -----
+  /* ───────────── Nav: scrolled state, mobile menu ───────────── */
+
   const nav = document.querySelector(".nav");
+  const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 12);
+  onScroll();
+  window.addEventListener("scroll", onScroll, { passive: true });
+
   const burger = $("burger");
-  const navLinks = $("navLinks");
-  const setScrolled = () => nav.classList.toggle("scrolled", scrollY > 8);
-  addEventListener("scroll", setScrolled, { passive: true });
-  setScrolled();
-
-  const closeMenu = () => {
-    navLinks.classList.remove("open");
-    document.body.classList.remove("menu-open");
-    burger.setAttribute("aria-expanded", "false");
-    burger.setAttribute("aria-label", "Open menu");
-  };
-  burger.addEventListener("click", () => {
-    const open = navLinks.classList.toggle("open");
-    document.body.classList.toggle("menu-open", open);
-    burger.setAttribute("aria-expanded", String(open));
-    burger.setAttribute("aria-label", open ? "Close menu" : "Open menu");
-  });
-  navLinks.addEventListener("click", (e) => {
-    if (e.target.closest("a")) closeMenu();
-  });
-  addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeMenu();
-  });
-
-  // ----- Scrollspy -----
-  const spyLinks = [...navLinks.querySelectorAll('a[href^="#"]')].filter(
-    (a) => !a.classList.contains("btn")
-  );
-  const byId = new Map(spyLinks.map((a) => [a.getAttribute("href").slice(1), a]));
-  const sections = [...byId.keys()]
-    .map((id) => document.getElementById(id))
-    .filter(Boolean);
-  if ("IntersectionObserver" in window) {
-    const spy = new IntersectionObserver(
-      (entries) => {
-        for (const en of entries) {
-          if (!en.isIntersecting) continue;
-          spyLinks.forEach((a) => a.classList.remove("active"));
-          byId.get(en.target.id)?.classList.add("active");
-        }
-      },
-      { rootMargin: "-40% 0px -55% 0px" }
-    );
-    sections.forEach((s) => spy.observe(s));
+  const mobileMenu = $("mobileMenu");
+  if (burger && mobileMenu) {
+    const setMenu = (open) => {
+      burger.setAttribute("aria-expanded", String(open));
+      burger.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+      mobileMenu.hidden = !open;
+    };
+    burger.addEventListener("click", () => {
+      setMenu(burger.getAttribute("aria-expanded") !== "true");
+    });
+    mobileMenu.querySelectorAll("a").forEach((link) => {
+      link.addEventListener("click", () => setMenu(false));
+    });
   }
 
-  // ----- Reveal on scroll -----
+  /* ───────────── Reveal on scroll ───────────── */
+
   const revealEls = document.querySelectorAll(".reveal");
-  if (reduced || !("IntersectionObserver" in window)) {
-    revealEls.forEach((el) => el.classList.add("in"));
-  } else {
-    const ro = new IntersectionObserver(
+  if ("IntersectionObserver" in window && !reducedMotion) {
+    const io = new IntersectionObserver(
       (entries) => {
-        for (const en of entries) {
-          if (en.isIntersecting) {
-            en.target.classList.add("in");
-            ro.unobserve(en.target);
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("in");
+            io.unobserve(entry.target);
           }
-        }
+        });
       },
-      { threshold: 0, rootMargin: "0px 0px -8% 0px" }
+      { threshold: 0.12, rootMargin: "0px 0px -40px 0px" }
     );
-    revealEls.forEach((el) => ro.observe(el));
+    revealEls.forEach((el) => io.observe(el));
+  } else {
+    revealEls.forEach((el) => el.classList.add("in"));
   }
 
-  // ----- FAQ accordion (one open at a time) -----
-  const faqItems = [...document.querySelectorAll(".faq-item")];
-  faqItems.forEach((item) => {
-    const btn = item.querySelector("button");
-    const panel = item.querySelector(".faq-panel");
-    btn.addEventListener("click", () => {
-      const wasOpen = item.classList.contains("open");
-      faqItems.forEach((other) => {
-        other.classList.remove("open");
-        other.querySelector("button").setAttribute("aria-expanded", "false");
-        other.querySelector(".faq-panel").style.maxHeight = "0px";
-      });
-      if (!wasOpen) {
-        item.classList.add("open");
-        btn.setAttribute("aria-expanded", "true");
-        panel.style.maxHeight = panel.scrollHeight + "px";
+  /* ───────────── Count-up stats ───────────── */
+
+  const counters = document.querySelectorAll("[data-count]");
+  const runCounter = (el) => {
+    const target = Number(el.dataset.count || 0);
+    if (!target || reducedMotion) {
+      el.textContent = String(target);
+      return;
+    }
+    const start = performance.now();
+    const duration = 900;
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = String(Math.round(target * eased));
+      if (t < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  if ("IntersectionObserver" in window) {
+    const co = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            runCounter(entry.target);
+            co.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.6 }
+    );
+    counters.forEach((el) => co.observe(el));
+  } else {
+    counters.forEach(runCounter);
+  }
+
+  /* ───────────── Hero: rotating word ───────────── */
+
+  const heroWord = $("heroWord");
+  if (heroWord) {
+    const words = ["typed.", "sent.", "answered.", "written."];
+    if (reducedMotion) {
+      heroWord.textContent = words[0];
+    } else {
+      let wordIndex = 0;
+      let charIndex = words[0].length;
+      let deleting = false;
+      const step = () => {
+        const word = words[wordIndex];
+        if (!deleting) {
+          charIndex += 1;
+          heroWord.textContent = word.slice(0, charIndex);
+          if (charIndex >= word.length) {
+            deleting = true;
+            setTimeout(step, 2200);
+            return;
+          }
+          setTimeout(step, 95);
+        } else {
+          charIndex -= 1;
+          heroWord.textContent = word.slice(0, charIndex);
+          if (charIndex <= 0) {
+            deleting = false;
+            wordIndex = (wordIndex + 1) % words.length;
+            setTimeout(step, 320);
+            return;
+          }
+          setTimeout(step, 42);
+        }
+      };
+      // Start after the first word has been on screen a moment.
+      setTimeout(() => {
+        deleting = true;
+        step();
+      }, 2600);
+    }
+  }
+
+  /* ───────────── Hero: simulated dictation loop ───────────── */
+
+  const heroTyped = $("heroTyped");
+  const heroStat = $("heroStat");
+  const pillTime = $("pillTime");
+  const heroPhrase = "Q3 launch notes — let's ship Friday.";
+
+  const wordCount = (text) => (text.trim() ? text.trim().split(/\s+/).length : 0);
+
+  if (heroTyped) {
+    if (reducedMotion) {
+      heroTyped.textContent = heroPhrase;
+      if (heroStat) heroStat.textContent = `${wordCount(heroPhrase)} words`;
+    } else {
+      let i = 0;
+      let typing = true;
+      const loop = () => {
+        if (typing) {
+          i += 1;
+          heroTyped.textContent = heroPhrase.slice(0, i);
+          if (heroStat) heroStat.textContent = `${wordCount(heroPhrase.slice(0, i))} words`;
+          if (i >= heroPhrase.length) {
+            typing = false;
+            setTimeout(loop, 3200);
+            return;
+          }
+          setTimeout(loop, 46 + Math.random() * 46);
+        } else {
+          i = 0;
+          heroTyped.textContent = "";
+          if (heroStat) heroStat.textContent = "0 words";
+          typing = true;
+          setTimeout(loop, 700);
+        }
+      };
+      setTimeout(loop, 900);
+    }
+  }
+
+  if (pillTime && !reducedMotion) {
+    let seconds = 0;
+    setInterval(() => {
+      seconds = (seconds + 1) % 60;
+      pillTime.textContent = `0:${String(seconds).padStart(2, "0")}`;
+    }, 1000);
+  }
+
+  /* ───────────── Step 2: deterministic QR pattern ───────────── */
+
+  const qrGrid = $("qrGrid");
+  if (qrGrid) {
+    const size = 11;
+    let seed = 20261224;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const isFinder = (r, c) =>
+      (r < 3 && c < 3) || (r < 3 && c >= size - 3) || (r >= size - 3 && c < 3);
+    const frag = document.createDocumentFragment();
+    for (let r = 0; r < size; r += 1) {
+      for (let c = 0; c < size; c += 1) {
+        const cell = document.createElement("i");
+        if (isFinder(r, c)) {
+          const lr = r < 3 ? r : r - (size - 3);
+          const lc = c < 3 ? c : c - (size - 3);
+          if (lr === 1 && lc === 1) cell.className = "on";
+          else if (lr === 0 || lr === 2 || lc === 0 || lc === 2) cell.className = "finder";
+          else cell.className = "on";
+        } else if (rand() > 0.52) {
+          cell.className = "on";
+        }
+        frag.appendChild(cell);
       }
+    }
+    qrGrid.appendChild(frag);
+  }
+
+  /* ───────────── Step 3: small typing loop ───────────── */
+
+  const stepTyped = $("stepTyped");
+  if (stepTyped && !reducedMotion) {
+    const phrases = ["Thursday 3pm", "Friday 10am", "Monday 9am"];
+    let p = 0;
+    let i = phrases[0].length;
+    let deleting = true;
+    const step = () => {
+      const text = phrases[p];
+      if (deleting) {
+        i -= 1;
+        stepTyped.textContent = text.slice(0, i);
+        if (i <= 0) {
+          deleting = false;
+          p = (p + 1) % phrases.length;
+          setTimeout(step, 260);
+          return;
+        }
+        setTimeout(step, 55);
+      } else {
+        i += 1;
+        stepTyped.textContent = text.slice(0, i);
+        if (i >= text.length) {
+          deleting = true;
+          setTimeout(step, 1800);
+          return;
+        }
+        setTimeout(step, 95);
+      }
+    };
+    setTimeout(step, 2600);
+  }
+
+  /* ───────────── Interactive hold-to-talk demo ───────────── */
+
+  const talkBtn = $("talkBtn");
+  const demoStage = document.querySelector(".demo-stage");
+  const demoText = $("demoText");
+  const demoWords = $("demoWords");
+  const demoHint = $("demoHint");
+  const demoMode = $("demoMode");
+  const talkLabel = $("talkLabel");
+
+  if (talkBtn && demoStage && demoText) {
+    const sentences = [
+      "Let's move the demo to Thursday at 3pm and send the invite to the whole team.",
+      "Quick note — the new build is ready for review, I'll share the link after lunch.",
+      "Remind me to follow up with Priya about the invoice tomorrow morning.",
+      "Thanks for the quick turnaround, the draft looks great and I've approved it.",
+    ];
+    let sentenceIndex = 0;
+    let recording = false;
+    let startedAt = 0;
+    let typeTimer = null;
+
+    const stopTyping = () => {
+      if (typeTimer) {
+        clearInterval(typeTimer);
+        typeTimer = null;
+      }
+    };
+
+    const deliver = (durationMs) => {
+      stopTyping();
+      const sentence = sentences[sentenceIndex % sentences.length];
+      sentenceIndex += 1;
+      demoText.textContent = "";
+      let i = 0;
+      typeTimer = setInterval(() => {
+        i += 1;
+        demoText.textContent = sentence.slice(0, i);
+        if (demoWords) demoWords.textContent = `${wordCount(sentence.slice(0, i))} words`;
+        if (i >= sentence.length) {
+          stopTyping();
+          if (demoHint) {
+            const secs = Math.max(0.6, durationMs / 1000).toFixed(1);
+            demoHint.textContent = `Typed into focused window · ${secs}s`;
+          }
+          if (demoWords) demoWords.textContent = `${wordCount(sentence)} words`;
+        }
+      }, reducedMotion ? 0 : 24);
+    };
+
+    const startRecording = () => {
+      if (recording) return;
+      recording = true;
+      startedAt = performance.now();
+      stopTyping();
+      demoStage.classList.add("is-live");
+      talkBtn.classList.add("is-live", "is-down");
+      talkBtn.setAttribute("aria-pressed", "true");
+      if (talkLabel) talkLabel.textContent = "Listening…";
+      if (demoMode) demoMode.textContent = "Recording";
+      if (demoHint) demoHint.textContent = "Listening — release to type";
+    };
+
+    const stopRecording = () => {
+      if (!recording) return;
+      recording = false;
+      const elapsed = performance.now() - startedAt;
+      demoStage.classList.remove("is-live");
+      talkBtn.classList.remove("is-live", "is-down");
+      talkBtn.setAttribute("aria-pressed", "false");
+      if (talkLabel) talkLabel.textContent = "Hold to talk";
+      if (demoMode) demoMode.textContent = "Hold to talk";
+      if (demoHint) demoHint.textContent = "Finishing…";
+      // A short pause mimics finalisation before the text is delivered.
+      setTimeout(() => deliver(elapsed), reducedMotion ? 0 : 220);
+    };
+
+    talkBtn.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      try {
+        talkBtn.setPointerCapture(event.pointerId);
+      } catch (_) { /* pointer capture is best-effort */ }
+      startRecording();
+    });
+    talkBtn.addEventListener("pointerup", stopRecording);
+    talkBtn.addEventListener("pointercancel", stopRecording);
+    talkBtn.addEventListener("lostpointercapture", () => {
+      if (recording) stopRecording();
+    });
+    // Keyboard activation (Enter / Space) fires click with detail 0.
+    talkBtn.addEventListener("click", (event) => {
+      if (event.detail === 0 && !recording) {
+        startRecording();
+        setTimeout(stopRecording, 900);
+      }
+    });
+    talkBtn.addEventListener("contextmenu", (event) => event.preventDefault());
+  }
+
+  /* ───────────── FAQ: accordion behaviour ───────────── */
+
+  const faqItems = document.querySelectorAll(".faq-item");
+  faqItems.forEach((item) => {
+    item.addEventListener("toggle", () => {
+      if (!item.open) return;
+      faqItems.forEach((other) => {
+        if (other !== item) other.open = false;
+      });
     });
   });
 
-  // ----- Listening demo: wave + typers + toggle -----
-  const listenCard = $("listenCard");
-  const listenDot = $("listenDot");
-  const statusDot = $("statusDot");
-  const listenTitle = $("listenTitle");
-  const listenStatus = $("listenStatus");
-  const wave = $("wave");
-  let listening = true;
+  /* ───────────── Live GitHub data (stars + release tag) ───────────── */
 
-  const BAR_COUNT = 56;
-  const bars = [];
-  for (let i = 0; i < BAR_COUNT; i++) {
-    const b = document.createElement("i");
-    wave.appendChild(b);
-    bars.push(b);
-  }
-  const flattenWave = () => bars.forEach((b) => (b.style.height = "12px"));
+  const ghStars = $("ghStars");
+  const releaseTag = $("releaseTag");
 
-  if (!reduced) {
-    let lastFrame = 0;
-    const drawWave = (t) => {
-      requestAnimationFrame(drawWave);
-      if (t - lastFrame < 33 || !listening) return;
-      lastFrame = t;
-      const s = t / 1000;
-      for (let i = 0; i < BAR_COUNT; i++) {
-        const env = Math.sin((i / (BAR_COUNT - 1)) * Math.PI);
-        const v = Math.abs(
-          Math.sin(s * 2.1 + i * 0.55) * 0.6 + Math.sin(s * 3.7 + i * 0.23) * 0.4
-        );
-        bars[i].style.height = (8 + env * (18 + 88 * v)).toFixed(1) + "px";
-      }
-    };
-    requestAnimationFrame(drawWave);
-  } else {
-    flattenWave();
-  }
-
-  const makeTyper = (el, text, speed, hold) => {
-    if (reduced) {
-      el.textContent = text;
-      return;
-    }
-    let i = 0;
-    let deleting = false;
-    const tick = () => {
-      if (!listening) {
-        setTimeout(tick, 250);
-        return;
-      }
-      if (!deleting) {
-        i++;
-        el.textContent = text.slice(0, i);
-        if (i >= text.length) {
-          deleting = true;
-          setTimeout(tick, hold);
-          return;
-        }
-        setTimeout(tick, speed + Math.random() * 55);
-      } else {
-        i -= 3;
-        if (i <= 0) {
-          i = 0;
-          deleting = false;
-          el.textContent = "";
-          setTimeout(tick, 600);
-          return;
-        }
-        el.textContent = text.slice(0, i);
-        setTimeout(tick, 16);
-      }
-    };
-    setTimeout(tick, 700);
+  const fetchJson = async (url) => {
+    const response = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+    if (!response.ok) throw new Error(`GitHub ${response.status}`);
+    return response.json();
   };
-  makeTyper(
-    $("heroTranscript"),
-    "the quick brown fox jumps over the lazy dog",
-    52,
-    2600
-  );
-  makeTyper(
-    $("notepadText"),
-    "Action items for Thursday: ship the release, email the changelog to the team, and book the demo room for Friday afternoon.",
-    38,
-    6000
-  );
 
-  const render = () => {
-    listenCard.setAttribute("aria-pressed", String(listening));
-    listenTitle.textContent = listening
-      ? "VoiceBeam is listening…"
-      : "VoiceBeam is paused";
-    listenStatus.textContent = listening
-      ? "Listening — tap to stop"
-      : "Paused — tap to listen";
-    for (const d of [listenDot, statusDot]) {
-      d.classList.toggle("dot-live", listening);
-      d.classList.toggle("dot-idle", !listening);
-    }
-    if (!listening) flattenWave();
-  };
-  listenCard.addEventListener("click", () => {
-    listening = !listening;
-    render();
-  });
-  render();
+  fetchJson("https://api.github.com/repos/Ashiq3/voicebeam")
+    .then((repo) => {
+      if (ghStars && typeof repo.stargazers_count === "number" && repo.stargazers_count > 0) {
+        ghStars.textContent = `${repo.stargazers_count} stars`;
+      }
+    })
+    .catch(() => { /* keep the static fallback */ });
+
+  fetchJson("https://api.github.com/repos/Ashiq3/voicebeam/releases/latest")
+    .then((release) => {
+      if (releaseTag && release.tag_name) releaseTag.textContent = release.tag_name;
+    })
+    .catch(() => { /* keep the static fallback */ });
+
+  /* ───────────── Footer year ───────────── */
+
+  const year = $("year");
+  if (year) year.textContent = String(new Date().getFullYear());
 })();
