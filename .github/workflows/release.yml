@@ -141,3 +141,43 @@ jobs:
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy-cloudflare:
+    name: Sync downloads & deploy website to Cloudflare
+    needs: publish
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Collect release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: voicebeam-*
+          merge-multiple: true
+          path: website/downloads
+
+      - name: Flatten APK paths, write checksums & version manifest
+        working-directory: website/downloads
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          mv debug/app-debug.apk release/app-release.apk .
+          rmdir debug release
+          sha256sum VoiceBeam.exe app-debug.apk app-release.apk > SHA256SUMS.txt
+          printf '{"tag":"%s","windows":"VoiceBeam.exe","android":"app-release.apk"}\n' "$TAG" > latest.json
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install cf CLI
+        run: npm install -g cf
+
+      - name: Deploy website + downloads to Cloudflare
+        working-directory: website
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: cf deploy .
