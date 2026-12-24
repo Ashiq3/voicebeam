@@ -39,3 +39,6 @@ website/dist/
 
 # Qoder Sites local descriptor
 *.qoder.site
+
+# Cloudflare cf deploy artifacts
+website/.cloudflare/
