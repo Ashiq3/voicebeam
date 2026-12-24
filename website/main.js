@@ -397,9 +397,9 @@
     })
     .catch(() => { /* keep the static fallback */ });
 
-  fetchJson("https://api.github.com/repos/Ashiq3/voicebeam/releases/latest")
-    .then((release) => {
-      if (releaseTag && release.tag_name) releaseTag.textContent = release.tag_name;
+  fetchJson("https://voicebeam.ashiqe.com/downloads/latest.json")
+    .then((manifest) => {
+      if (releaseTag && manifest.tag) releaseTag.textContent = manifest.tag;
     })
     .catch(() => { /* keep the static fallback */ });
 

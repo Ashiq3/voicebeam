@@ -42,3 +42,7 @@ website/dist/
 
 # Cloudflare cf deploy artifacts
 website/.cloudflare/
+
+# Cloudflare-hosted release binaries (synced from GitHub releases)
+website/downloads/*
+!website/downloads/latest.json
