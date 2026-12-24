@@ -3,6 +3,27 @@
 
   const $ = (id) => document.getElementById(id);
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Pause decorative timers when the tab is hidden to avoid wasted CPU/battery.
+  let tabHidden = document.hidden;
+  const pendingFrame = [];
+  // Decorative animation chains use this instead of setTimeout so they idle while hidden.
+  const schedule = (fn, ms) => {
+    if (tabHidden) {
+      pendingFrame.push(fn);
+      return;
+    }
+    setTimeout(() => {
+      if (tabHidden) pendingFrame.push(fn);
+      else fn();
+    }, ms);
+  };
+  document.addEventListener("visibilitychange", () => {
+    tabHidden = document.hidden;
+    if (!tabHidden) {
+      const queued = pendingFrame.splice(0);
+      queued.forEach((fn) => fn());
+    }
+  });
 
   /* ───────────── Nav: scrolled state, mobile menu ───────────── */
 
@@ -101,24 +122,24 @@
           heroWord.textContent = word.slice(0, charIndex);
           if (charIndex >= word.length) {
             deleting = true;
-            setTimeout(step, 2200);
+            schedule(step, 2200);
             return;
           }
-          setTimeout(step, 95);
+          schedule(step, 95);
         } else {
           charIndex -= 1;
           heroWord.textContent = word.slice(0, charIndex);
           if (charIndex <= 0) {
             deleting = false;
             wordIndex = (wordIndex + 1) % words.length;
-            setTimeout(step, 320);
+            schedule(step, 320);
             return;
           }
-          setTimeout(step, 42);
+          schedule(step, 42);
         }
       };
       // Start after the first word has been on screen a moment.
-      setTimeout(() => {
+      schedule(() => {
         deleting = true;
         step();
       }, 2600);
@@ -148,25 +169,26 @@
           if (heroStat) heroStat.textContent = `${wordCount(heroPhrase.slice(0, i))} words`;
           if (i >= heroPhrase.length) {
             typing = false;
-            setTimeout(loop, 3200);
+            schedule(loop, 3200);
             return;
           }
-          setTimeout(loop, 46 + Math.random() * 46);
+          schedule(loop, 46 + Math.random() * 46);
         } else {
           i = 0;
           heroTyped.textContent = "";
           if (heroStat) heroStat.textContent = "0 words";
           typing = true;
-          setTimeout(loop, 700);
+          schedule(loop, 700);
         }
       };
-      setTimeout(loop, 900);
+      schedule(loop, 900);
     }
   }
 
   if (pillTime && !reducedMotion) {
     let seconds = 0;
     setInterval(() => {
+      if (tabHidden) return;
       seconds = (seconds + 1) % 60;
       pillTime.textContent = `0:${String(seconds).padStart(2, "0")}`;
     }, 1000);
@@ -219,22 +241,22 @@
         if (i <= 0) {
           deleting = false;
           p = (p + 1) % phrases.length;
-          setTimeout(step, 260);
+          schedule(step, 260);
           return;
         }
-        setTimeout(step, 55);
+        schedule(step, 55);
       } else {
         i += 1;
         stepTyped.textContent = text.slice(0, i);
         if (i >= text.length) {
           deleting = true;
-          setTimeout(step, 1800);
+          schedule(step, 1800);
           return;
         }
-        setTimeout(step, 95);
+        schedule(step, 95);
       }
     };
-    setTimeout(step, 2600);
+    schedule(step, 2600);
   }
 
   /* ───────────── Interactive hold-to-talk demo ───────────── */
@@ -258,11 +280,16 @@
     let recording = false;
     let startedAt = 0;
     let typeTimer = null;
+    let deliverTimer = null;
 
     const stopTyping = () => {
       if (typeTimer) {
         clearInterval(typeTimer);
         typeTimer = null;
+      }
+      if (deliverTimer) {
+        clearTimeout(deliverTimer);
+        deliverTimer = null;
       }
     };
 
@@ -311,7 +338,10 @@
       if (demoMode) demoMode.textContent = "Hold to talk";
       if (demoHint) demoHint.textContent = "Finishing…";
       // A short pause mimics finalisation before the text is delivered.
-      setTimeout(() => deliver(elapsed), reducedMotion ? 0 : 220);
+      deliverTimer = setTimeout(() => {
+        deliverTimer = null;
+        deliver(elapsed);
+      }, reducedMotion ? 0 : 220);
     };
 
     talkBtn.addEventListener("pointerdown", (event) => {

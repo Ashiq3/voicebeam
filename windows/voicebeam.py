@@ -557,6 +557,9 @@ def set_autostart(enabled: bool) -> None:
 class AppState:
     def __init__(self, app_dir_path: Path | None = None) -> None:
         self.lock = threading.RLock()
+        # Serializes full send cycles (desktop check -> typing -> delivery finish) so two
+        # concurrent /v1/send requests cannot interleave keystrokes in the focused window.
+        self.typing_lock = threading.Lock()
         self.app_dir = app_dir_path or APP_DIR
         self.settings: AppSettings | None = None
         self.session_token = load_session_token(self.app_dir)
@@ -571,6 +574,7 @@ class AppState:
         self._release_source: tuple[str, int, int] | None = None
         self.events: list[str] = []
         self._last_probe: tuple[str, float] = ("", 0.0)
+        self._release_cache: tuple[int, dict] | None = None
 
     def note_probe(self, address: str) -> None:
         """Record that a device reached this PC; proves the phone's path through the network."""
@@ -591,16 +595,33 @@ class AppState:
         return self.app_dir / APP_RELEASE_NAME
 
     def app_release(self) -> dict | None:
+        """Metadata of the APK served to the phone, cached by (mtime_ns, size).
+
+        The dashboard polls this once a second; hashing a multi-megabyte APK on every
+        call blocks the Tk UI thread. Only re-hash when the file actually changes.
+        """
         path = self.app_release_path
+        try:
+            stat = path.stat()
+        except OSError:
+            self._release_cache = None
+            return None
+        signature = (stat.st_mtime_ns, stat.st_size)
+        cached = self._release_cache
+        if cached is not None and cached[0] == signature:
+            return cached[1]
         try:
             data = path.read_bytes()
         except OSError:
+            self._release_cache = None
             return None
-        return {
+        info = {
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
-            "modified": int(path.stat().st_mtime),
+            "modified": int(stat.st_mtime),
         }
+        self._release_cache = (signature, info)
+        return info
 
     def release_sources(self) -> list[Path]:
         """Where a build may appear: the served copy and the Gradle output."""
@@ -702,9 +723,10 @@ class AppState:
         return text, age
 
     def status(self, message: str) -> None:
-        self.events.append(f"{time.strftime('%H:%M:%S')}  {message}")
-        if len(self.events) > 200:
-            del self.events[: len(self.events) - 200]
+        with self.lock:
+            self.events.append(f"{time.strftime('%H:%M:%S')}  {message}")
+            if len(self.events) > 200:
+                del self.events[: len(self.events) - 200]
         callback = self.status_callback
         if callback:
             callback(message)
@@ -712,6 +734,8 @@ class AppState:
 
 class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
     server_version = "VoiceBeam/1.0"
+    # Bound a stalled client's read so a slow/half-open connection cannot hold a thread forever.
+    timeout = 15
 
     @property
     def state(self) -> AppState:
@@ -873,65 +897,68 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         supplied = token[7:]
 
-        with self.state.lock:
-            expected = self.state.session_token
-            if not expected or not hmac.compare_digest(supplied, expected):
-                self._reply(401, {"ok": False, "error": "not_paired"})
-                return
-            previous = self.state.delivered_ids.get(message_id)
-            if previous == "done":
-                self._reply(200, {"ok": True, "duplicate": True})
-                return
-            if previous in {"sending", "uncertain"}:
-                self._reply(409, {"ok": False, "uncertain": True, "error": "delivery_uncertain"})
-                return
-            if not on_interactive_desktop():
-                self._reply(409, {"ok": False, "error": "secure_desktop"})
-                return
-            if not ctypes.windll.user32.GetForegroundWindow():
-                self._reply(409, {"ok": False, "error": "no_foreground_window"})
-                return
+        # Hold typing_lock across the entire send cycle so two concurrent requests (e.g. a
+        # retry and a fresh dictation) cannot interleave keystrokes. state.lock is still
+        # released during typing so a slow delay never freezes the GUI's own lock users.
+        with self.state.typing_lock:
+            with self.state.lock:
+                expected = self.state.session_token
+                if not expected or not hmac.compare_digest(supplied, expected):
+                    self._reply(401, {"ok": False, "error": "not_paired"})
+                    return
+                previous = self.state.delivered_ids.get(message_id)
+                if previous == "done":
+                    self._reply(200, {"ok": True, "duplicate": True})
+                    return
+                if previous in {"sending", "uncertain"}:
+                    self._reply(409, {"ok": False, "uncertain": True, "error": "delivery_uncertain"})
+                    return
+                if not on_interactive_desktop():
+                    self._reply(409, {"ok": False, "error": "secure_desktop"})
+                    return
+                if not ctypes.windll.user32.GetForegroundWindow():
+                    self._reply(409, {"ok": False, "error": "no_foreground_window"})
+                    return
 
-            safe_text = text.replace("\r", " ").replace("\n", " ").replace("\t", " ")
-            safe_text = "".join(
-                ch for ch in safe_text
-                if (ch >= " " or ch == "\u00a0") and not 0xD800 <= ord(ch) <= 0xDFFF
-            )
-            if not safe_text:
-                self._reply(400, {"ok": False, "error": "empty_text"})
-                return
-            # Consecutive dictations must not stick together in the target field.
-            if not safe_text.endswith((" ", " ")):
-                safe_text += " "
+                safe_text = text.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+                safe_text = "".join(
+                    ch for ch in safe_text
+                    if (ch >= " " or ch == "\u00a0") and not 0xD800 <= ord(ch) <= 0xDFFF
+                )
+                if not safe_text:
+                    self._reply(400, {"ok": False, "error": "empty_text"})
+                    return
+                # Consecutive dictations must not stick together in the target field.
+                if not safe_text.endswith((" ", " ")):
+                    safe_text += " "
+                try:
+                    self.state.reserve_delivery(message_id)
+                except OSError:
+                    self._reply(500, {"ok": False, "error": "delivery_state_unavailable"})
+                    return
+
+            expected_events = len(safe_text.encode("utf-16-le"))
+            delay_ms = getattr(self.state.settings, "typing_delay_ms", 0) if self.state.settings else 0
             try:
-                self.state.reserve_delivery(message_id)
-            except OSError:
-                self._reply(500, {"ok": False, "error": "delivery_state_unavailable"})
+                inserted = type_unicode_text(safe_text, delay_ms)
+            except Exception:
+                with self.state.lock:
+                    self.state.forget_delivery(message_id)
+                self._reply(500, {"ok": False, "error": "input_failed"})
                 return
 
-        # Typing runs outside the lock so a slow delay never freezes the GUI.
-        expected_events = len(safe_text.encode("utf-16-le"))
-        delay_ms = getattr(self.state.settings, "typing_delay_ms", 0) if self.state.settings else 0
-        try:
-            inserted = type_unicode_text(safe_text, delay_ms)
-        except Exception:
+            if inserted == 0:
+                with self.state.lock:
+                    self.state.forget_delivery(message_id)
+                self._reply(500, {"ok": False, "error": "input_failed"})
+                self.state.status("Text input failed — nothing was typed")
+                return
+            uncertain = inserted != expected_events
             with self.state.lock:
-                self.state.forget_delivery(message_id)
-            self._reply(500, {"ok": False, "error": "input_failed"})
-            return
-
-        if inserted == 0:
-            with self.state.lock:
-                self.state.forget_delivery(message_id)
-            self._reply(500, {"ok": False, "error": "input_failed"})
-            self.state.status("Text input failed — nothing was typed")
-            return
-        uncertain = inserted != expected_events
-        with self.state.lock:
-            if uncertain:
-                self.state.finish_delivery(message_id, "uncertain")
-            else:
-                self.state.finish_delivery(message_id, "done")
+                if uncertain:
+                    self.state.finish_delivery(message_id, "uncertain")
+                else:
+                    self.state.finish_delivery(message_id, "done")
 
         if uncertain:
             self._reply(409, {"ok": False, "uncertain": True, "error": "input_failed"})

@@ -8,7 +8,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.SigningInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
@@ -1511,7 +1513,8 @@ class MainActivity : AppCompatActivity() {
                     if (!silent) setStatus("Could not check for updates: ${error.message ?: "connection error"}")
                 }
                 // The PC may be asleep or off Wi-Fi: GitHub still has the latest build.
-                checkGitHubUpdate(silent = silent)
+                // checkGitHubUpdate touches UI state on entry, so hop back to the main thread.
+                runOnUiThread { checkGitHubUpdate(silent = silent) }
             }
         }
     }
@@ -1710,9 +1713,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** SHA-256 of the APK's signing certificate; null if the package has none. */
+    private fun signingCertSha256(info: PackageInfo): String? {
+        val certBytes: ByteArray = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo: SigningInfo? = info.signingInfo
+            signingInfo?.signingCertificateHistory?.firstOrNull()?.toByteArray() ?: return null
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray() ?: return null
+        }
+        return MessageDigest.getInstance("SHA-256").digest(certBytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
     private fun launchInstaller(file: File) {
         // Android rejects a downgrade with a bare "App not installed"; catch it here instead.
-        val archive = packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archive = packageManager.getPackageArchiveInfo(file.absolutePath, flags)
         if (archive == null) {
             file.delete()
             cancelUpdateNotification()
@@ -1727,7 +1749,23 @@ class MainActivity : AppCompatActivity() {
             setStatus("The downloaded file is not a VoiceBeam build, so it was not installed.")
             return
         }
-        val installed = packageManager.getPackageInfo(packageName, 0)
+        val installed = packageManager.getPackageInfo(packageName, flags)
+        // Android refuses to replace an app signed with a different key. PC and GitHub builds
+        // can be signed differently (debug vs release), so fail with a clear message instead of
+        // looping on a download that can never install.
+        val archiveSigner = signingCertSha256(archive)
+        val installedSigner = signingCertSha256(installed)
+        if (archiveSigner != null && installedSigner != null && archiveSigner != installedSigner) {
+            file.delete()
+            availableUpdate = null
+            cancelUpdateNotification()
+            refreshUi()
+            setStatus(
+                "This update is signed with a different key than the installed app. " +
+                    "Uninstall VoiceBeam and install this build directly, then pair again."
+            )
+            return
+        }
         val archiveCode = PackageInfoCompat.getLongVersionCode(archive)
         val installedCode = PackageInfoCompat.getLongVersionCode(installed)
         if (archiveCode < installedCode) {
