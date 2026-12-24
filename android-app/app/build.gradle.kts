@@ -13,8 +13,8 @@ android {
         applicationId = "com.ashiqe.voicebeam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.7.10"
+        versionCode = 36
+        versionName = "1.7.11"
     }
 
     // One fixed key for every build. Android only replaces an installed app when the signing

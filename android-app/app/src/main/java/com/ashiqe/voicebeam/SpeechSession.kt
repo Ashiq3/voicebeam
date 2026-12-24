@@ -78,6 +78,12 @@ internal class SpeechSession(
     /** True after onEndOfSpeech until a result/error arrives; guards a recognizer that hangs. */
     private var awaitingResult = false
 
+    /** True while a delayed chained restart is queued (no active listening session). */
+    private var restartPending = false
+
+    /** Consecutive transient recognizer errors; reset whenever speech or a result arrives. */
+    private var transientErrors = 0
+
     private val previewPending = AtomicReference<String?>(null)
     private val previewQueued = AtomicBoolean(false)
 
@@ -98,7 +104,15 @@ internal class SpeechSession(
     /** Force a segment boundary periodically so long speech is captured even when the
      *  recognizer would otherwise buffer it and return only a short fragment. */
     private val segmentTick = Runnable {
-        if (!finished && !stopping) recognizer?.stopListening()
+        if (!finished && !stopping && !awaitingResult && !restartPending) recognizer?.stopListening()
+    }
+
+    /** Delayed chained restart: avoids ERROR_RECOGNIZER_BUSY/ERROR_CLIENT from restarting
+     *  inside the onResults/onError callback on the same recognizer instance. */
+    private val restartRunnable = Runnable {
+        restartPending = false
+        if (finished || stopping || cancelled) return@Runnable
+        startListeningNow()
     }
 
     fun start(callback: Callback) {
@@ -111,7 +125,14 @@ internal class SpeechSession(
             if (!finished) {
                 stopping = true
                 mainHandler.removeCallbacks(silenceEnd)
-                recognizer?.stopListening() ?: deliver()
+                if (restartPending) {
+                    // Between chained segments: nothing is listening, so deliver directly.
+                    restartPending = false
+                    mainHandler.removeCallbacks(restartRunnable)
+                    deliver()
+                } else {
+                    recognizer?.stopListening() ?: deliver()
+                }
             }
         }
     }
@@ -187,17 +208,11 @@ internal class SpeechSession(
                 if (languageUnavailable && !offlineFallbackDone) {
                     offlineFallbackDone = true
                     this@SpeechSession.preferOffline = false
-                    // Reuse the same recognizer: destroying it unbinds the service, and an
-                    // immediate rebind races that unbind and drops the retry. Restart in place.
-                    try {
-                        recognizer.startListening(buildIntent(preferOffline = false))
-                        resetSilence()
-                        armSegmentTick()
-                    } catch (_: Exception) {
-                        finished = true
-                        releaseRecognizer()
-                        fail(callback, "Could not start the phone's speech recognizer. Try again.")
-                    }
+                    // Commit whatever was heard, then restart through the delayed path so the
+                    // service finishes tearing down the failed session first.
+                    appendSegment(lastPartial)
+                    lastPartial = ""
+                    if (stopping) deliver() else chainRestart()
                     return
                 }
                 when (error) {
@@ -208,11 +223,34 @@ internal class SpeechSession(
                             lastPartial = ""
                             deliver()
                         } else {
+                            transientErrors = 0
                             chainRestart()
                         }
                     }
+                    // Transient recognizer errors must not end a long dictation: keep the text
+                    // captured so far and restart with backoff. A chained restart racing the
+                    // previous session commonly yields RECOGNIZER_BUSY / CLIENT; treating those
+                    // as fatal is what truncated long dictations to the first segment.
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                    SpeechRecognizer.ERROR_CLIENT,
+                    SpeechRecognizer.ERROR_SERVER,
+                    SpeechRecognizer.ERROR_NETWORK,
+                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                        appendSegment(lastPartial)
+                        lastPartial = ""
+                        if (stopping) {
+                            deliver()
+                        } else if (transientErrors < MAX_TRANSIENT_RETRIES) {
+                            transientErrors += 1
+                            chainRestart(RESTART_BACKOFF_MS * transientErrors)
+                        } else if (transcript.isNotEmpty()) {
+                            deliver()
+                        } else {
+                            fail(callback, friendly(error))
+                        }
+                    }
                     else -> {
-                        // Never lose a long dictation to a transient error: send what we have.
+                        // Fatal (permissions, audio, language): send what we have.
                         appendSegment(lastPartial)
                         lastPartial = ""
                         if (transcript.isNotEmpty()) deliver() else fail(callback, friendly(error))
@@ -223,6 +261,7 @@ internal class SpeechSession(
             override fun onResults(results: Bundle?) {
                 if (cancelled || finished) return
                 awaitingResult = false
+                transientErrors = 0
                 mainHandler.removeCallbacks(endWatchdog)
                 val segment = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -241,8 +280,9 @@ internal class SpeechSession(
 
             override fun onPartialResults(partialResults: Bundle?) {
                 if (cancelled || finished) return
-                awaitingResult = false
-                mainHandler.removeCallbacks(endWatchdog)
+                // A late partial after onEndOfSpeech means the recognizer is still working;
+                // leave the watchdog armed so a missing final result still restarts the chain.
+                if (!awaitingResult) mainHandler.removeCallbacks(endWatchdog)
                 val text = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
@@ -261,7 +301,7 @@ internal class SpeechSession(
 
         try {
             recognizer.startListening(buildIntent(preferOffline))
-            resetSilence()
+            resetSilence(RESTART_SILENCE_GRACE_MS)
             armSegmentTick()
             mainHandler.postDelayed(maxDuration, MAX_DURATION_MS)
         } catch (_: Exception) {
@@ -296,21 +336,34 @@ internal class SpeechSession(
     }
 
     /**
-     * Commit [finalizedSegment] (or the last partial) and restart the recognizer for the next
-     * fragment. Clearing the partial and awaiting-result state here prevents stale text from
-     * leaking across segment boundaries after a watchdog or no-match restart.
+     * Commit [finalizedSegment] (or the last partial) and schedule a restart for the next
+     * fragment. The restart is delayed: calling startListening synchronously from inside
+     * onResults/onError on the same recognizer races the previous session and commonly yields
+     * ERROR_RECOGNIZER_BUSY / ERROR_CLIENT, which used to end long dictations early.
      */
-    private fun chainRestart(finalizedSegment: String = "") {
+    private fun chainRestart(finalizedSegment: String = "", delayMs: Long = RESTART_DELAY_MS) {
         if (finished || stopping || cancelled) return
         appendSegment(finalizedSegment.ifEmpty { lastPartial })
         lastPartial = ""
         awaitingResult = false
         mainHandler.removeCallbacks(endWatchdog)
+        mainHandler.removeCallbacks(restartRunnable)
+        restartPending = true
+        mainHandler.postDelayed(restartRunnable, delayMs)
+    }
+
+    /** Actually start the next listening segment after the restart delay. */
+    private fun startListeningNow() {
+        if (finished || stopping || cancelled) return
         try {
             recognizer?.startListening(buildIntent(preferOffline))
-            resetSilence()
+            restartPending = false
+            // Tap mode: allow the restarted recognizer time to bind and emit its first partial
+            // before the silence auto-stop can finalize the utterance.
+            resetSilence(RESTART_SILENCE_GRACE_MS)
             armSegmentTick()
         } catch (_: Exception) {
+            restartPending = false
             // The recognizer died mid-utterance; deliver whatever was captured.
             if (transcript.isNotEmpty()) deliver() else fail(callback, "The phone's speech recognizer stopped. Try again.")
         }
@@ -321,7 +374,13 @@ internal class SpeechSession(
         if (finished) return
         stopping = true
         mainHandler.removeCallbacks(silenceEnd)
-        recognizer?.stopListening() ?: deliver()
+        if (restartPending) {
+            restartPending = false
+            mainHandler.removeCallbacks(restartRunnable)
+            deliver()
+        } else {
+            recognizer?.stopListening() ?: deliver()
+        }
     }
 
     private fun deliver() {
@@ -336,10 +395,10 @@ internal class SpeechSession(
     }
 
     /** Tap mode only: a trailing pause with no new speech ends the utterance. */
-    private fun resetSilence() {
+    private fun resetSilence(delayMs: Long = SILENCE_FINALIZE_MS) {
         if (!autoStopOnSilence) return
         mainHandler.removeCallbacks(silenceEnd)
-        mainHandler.postDelayed(silenceEnd, SILENCE_FINALIZE_MS)
+        mainHandler.postDelayed(silenceEnd, delayMs)
     }
 
     /** Chop continuous speech into captured segments even without a natural endpoint. */
@@ -397,6 +456,8 @@ internal class SpeechSession(
         mainHandler.removeCallbacks(silenceEnd)
         mainHandler.removeCallbacks(endWatchdog)
         mainHandler.removeCallbacks(segmentTick)
+        mainHandler.removeCallbacks(restartRunnable)
+        restartPending = false
         recognizer?.destroy()
         recognizer = null
         previewPending.set(null)
@@ -428,6 +489,9 @@ internal class SpeechSession(
         /** Tap mode: finalize after a short trailing pause. */
         private const val SILENCE_FINALIZE_MS = 1800L
 
+        /** Tap mode: after a chained restart, give the recognizer time to bind before auto-stop. */
+        private const val RESTART_SILENCE_GRACE_MS = 4500L
+
         /** Hold mode: the release finalizes, so tolerate long thinking pauses. */
         private const val HOLD_SILENCE_MS = 60_000L
 
@@ -436,6 +500,15 @@ internal class SpeechSession(
 
         /** Force a segment boundary at this interval during continuous speech. */
         private const val SEGMENT_MS = 9000L
+
+        /** Delay before restarting the recognizer so the previous session finishes tearing down. */
+        private const val RESTART_DELAY_MS = 120L
+
+        /** Base backoff for retries after a transient recognizer error. */
+        private const val RESTART_BACKOFF_MS = 300L
+
+        /** How many consecutive transient errors to retry before delivering what we have. */
+        private const val MAX_TRANSIENT_RETRIES = 4
 
         /** Keeps a session under the audio cap even if silence detection never fires. */
         private const val MAX_DURATION_MS = 170_000L

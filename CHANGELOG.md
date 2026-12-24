@@ -4,6 +4,17 @@ All notable changes to VoiceBeam are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). This project uses semantic versioning for the Android `versionName` and the `vX.Y.Z` git tags.
 
+## [v1.7.11] - 2026-12-25
+
+### Fixed — phone app (1.7.11)
+
+- Long dictation (10 s–1 min) no longer truncates to the first fragment. Chained segment restarts are now delayed instead of calling `startListening` synchronously inside `onResults`/`onError`, which on many devices returns `ERROR_RECOGNIZER_BUSY`/`ERROR_CLIENT`; those errors are now retried with backoff instead of ending the session with only the first segment.
+- Tap mode: after a chained restart the silence auto-stop now waits a 4.5 s grace so a slow recognizer bind cannot finalize the utterance early; a late partial after `onEndOfSpeech` no longer disarms the result watchdog; the 9 s segment tick no longer fires while a result is pending.
+
+### Fixed — PC app
+
+- Long transcripts are typed in small `SendInput` chunks instead of one giant batch, preventing partial insertion that dropped the tail of a long dictation.
+
 ## [v1.7.10] - 2026-12-24
 
 ### Fixed — phone app (1.7.10)

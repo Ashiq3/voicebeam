@@ -41,6 +41,8 @@ APP_RELEASE_NAME = "voicebeam.apk"
 PREVIEW_TTL_SECONDS = 6.0
 RELEASE_WATCH_SECONDS = 2.0
 MIN_APK_BYTES = 64 * 1024
+TYPING_CHUNK_CHARS = 32
+TYPING_CHUNK_PAUSE_S = 0.004
 # The Gradle output, so a fresh build is served without running publish-apk.bat.
 BUILD_APK_PATH = (
     Path(__file__).resolve().parent.parent
@@ -406,7 +408,14 @@ def _send_input(events: list[InputEvent]) -> int:
 def type_unicode_text(text: str, delay_ms: float = 0.0) -> int:
     """Type Unicode into the currently focused Windows control without the clipboard."""
     if delay_ms <= 0:
-        return _send_input(_events_for_text(text))
+        # Long transcripts must not go into one SendInput call: a huge batch can be only
+        # partially inserted (input queue limit / slow target app), silently losing the tail.
+        sent = 0
+        for start in range(0, len(text), TYPING_CHUNK_CHARS):
+            chunk = text[start : start + TYPING_CHUNK_CHARS]
+            sent += _send_input(_events_for_text(chunk))
+            time.sleep(TYPING_CHUNK_PAUSE_S)
+        return sent
     sent = 0
     pause = delay_ms / 1000.0
     for character in text:

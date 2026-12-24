@@ -175,5 +175,22 @@ class TextEndpointTests(unittest.TestCase):
         self.assertEqual(self.typed, ["r "])
 
 
+class TypingChunkTests(unittest.TestCase):
+    """Long text must be typed in chunks; one giant SendInput can partially insert."""
+
+    def test_long_text_is_sent_in_chunks(self) -> None:
+        calls: list[int] = []
+        original = helper._send_input
+        helper._send_input = lambda events: (calls.append(len(events)), len(events))[1]
+        try:
+            text = "a" * (helper.TYPING_CHUNK_CHARS * 3 + 5)
+            sent = helper.type_unicode_text(text)
+        finally:
+            helper._send_input = original
+        self.assertEqual(sent, len(text) * 2)
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(all(count <= helper.TYPING_CHUNK_CHARS * 2 for count in calls))
+
+
 if __name__ == "__main__":
     unittest.main()
