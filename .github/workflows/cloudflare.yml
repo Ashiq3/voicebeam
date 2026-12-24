@@ -26,7 +26,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG=$(gh release view latest --repo Ashiq3/voicebeam --json tagName --jq .tagName)
+          # /releases/latest = newest stable (non-prerelease); the `latest` tag is a
+          # rolling Android-only prerelease without VoiceBeam.exe.
+          TAG=$(gh api repos/Ashiq3/voicebeam/releases/latest --jq .tag_name)
           gh release download "$TAG" --repo Ashiq3/voicebeam \
             -p VoiceBeam.exe -p app-release.apk -p SHA256SUMS.txt \
             -D website/downloads
