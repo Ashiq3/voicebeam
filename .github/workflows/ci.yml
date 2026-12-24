@@ -35,6 +35,8 @@ jobs:
   android:
     name: Android build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -86,8 +88,6 @@ jobs:
       # Phones poll releases/tags/latest for in-app updates; keep it rolling on main.
       - name: Publish rolling latest prerelease
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        permissions:
-          contents: write
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
