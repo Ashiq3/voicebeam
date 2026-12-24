@@ -27,20 +27,14 @@ Manual rebuilds: Actions tab → `CI` or `Release` → `Run workflow`.
 
 ## Release signing (production)
 
-Debug builds use the shared `android-app/app/keystore/voicebeam-debug.jks` (committed so installs upgrade in place). A **release keystore must never be committed** — it is ignored by `.gitignore`.
+Debug builds use the shared `android-app/app/keystore/voicebeam-debug.jks` (committed so local debug installs upgrade in place). A **release keystore must never be committed** — it is ignored by `.gitignore`, and `build.gradle.kts` **fails closed** if the release keystore is missing (no debug-key fallback). This prevents a publicly forgeable signing key from authenticating "official" updates.
 
-To sign production builds:
+CI restores the private release keystore from `KEYSTORE_BASE64` and `assembleRelease` picks it up via `KEYSTORE_FILE` + `storeType = PKCS12`:
 
-1. Create a keystore locally (keep a safe backup — losing it breaks upgrades):
-   ```sh
-   keytool -genkeypair -v -keystore release.jks -alias voicebeam -keyalg RSA -keysize 2048 -validity 10000
-   ```
-2. Add GitHub Secrets (repo → Settings → Secrets → Actions):
-   - `KEYSTORE_BASE64` = `base64 -w0 release.jks`
-   - `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`
-3. The workflow restores the keystore from `KEYSTORE_BASE64` and `assembleRelease` picks it up via `KEYSTORE_FILE` env. Without these secrets the release build falls back to the debug key so CI stays green.
+- `KEYSTORE_BASE64` = base64 of the PKCS12 (`.p12`) keystore
+- `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`
 
-After switching to a real release key, existing installs must be uninstalled once (key changed) or forever upgrade with the *new* key.
+To rotate the release key, generate a PKCS12 keystore locally (keep an offline backup — losing it breaks upgrades for everyone on that key), update the four secrets, and do a one-time uninstall + reinstall. The phone's `launchInstaller()` detects a key mismatch and shows a clear message instead of looping.
 
 ## Windows exe
 

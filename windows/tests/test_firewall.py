@@ -97,7 +97,7 @@ class FirewallTests(unittest.TestCase):
         self.assertIn("dir=in", args)
         self.assertIn("action=allow", args)
         self.assertIn(r"program=C:\Apps\VoiceBeam.exe", args)
-        self.assertIn("profile=any", args)
+        self.assertIn("profile=domain,private", args)
 
     def test_add_rule_reports_netsh_failure(self):
         completed = mock.Mock(returncode=1)

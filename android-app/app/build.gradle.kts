@@ -26,21 +26,20 @@ android {
             keyAlias = "voicetopc"
             keyPassword = "voicetopc"
         }
-        // Release signing via env (KEYSTORE_FILE etc). Falls back to the shared debug key so CI
-        // stays green until a real release keystore is provisioned as GitHub Secrets.
+        // Release builds MUST be signed with a private keystore supplied via CI secrets.
+        // Never fall back to the committed debug key: it is public, so any APK signed with it
+        // could masquerade as an official update and pass the phone's signing-cert check.
+        // Only configure when the keystore is present; the taskGraph guard below fails closed
+        // for release tasks while leaving local `assembleDebug` free of any keystore need.
         create("release") {
             val storeFilePath = System.getenv("KEYSTORE_FILE")
             val candidate = if (!storeFilePath.isNullOrBlank()) file(storeFilePath) else null
             if (candidate != null && candidate.exists()) {
+                storeType = "PKCS12"
                 storeFile = candidate
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
-            } else {
-                storeFile = file("keystore/voicebeam-debug.jks")
-                storePassword = "voicetopc"
-                keyAlias = "voicetopc"
-                keyPassword = "voicetopc"
             }
         }
     }
@@ -51,6 +50,20 @@ android {
         }
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
+    // Fail closed for release builds when the private keystore is absent. Local debug builds
+    // and tests never need a keystore, so this guard only fires for release packaging tasks.
+    gradle.taskGraph.whenReady {
+        val wantsRelease = allTasks.any { it.name.contains("Release", ignoreCase = true) &&
+            (it.name.startsWith("assemble") || it.name.startsWith("package") || it.name.startsWith("bundle")) }
+        if (wantsRelease && signingConfigs.getByName("release").storeFile == null) {
+            throw GradleException(
+                "Release signing requires a private keystore: set KEYSTORE_FILE, KEYSTORE_PASSWORD, " +
+                    "KEY_ALIAS and KEY_PASSWORD (restored from GitHub Secrets in CI). " +
+                    "Refusing to build a release APK signed with the committed public debug key."
+            )
         }
     }
 

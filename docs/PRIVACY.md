@@ -18,7 +18,7 @@ VoiceBeam is local-first. There is no account, no cloud relay, no analytics, and
 
 | Item | Where | Protection |
 |---|---|---|
-| PC TLS key + certificate | `%LOCALAPPDATA%\VoiceBeam` | Self-signed, fingerprint pinned by the phone |
+| PC TLS key + certificate | `%LOCALAPPDATA%\VoiceBeam` | Self-signed; private key DPAPI-encrypted (`server-key.dpapi`), fingerprint pinned by the phone |
 | PC session token | `session-token.dpapi` | Windows DPAPI (current user only) |
 | Phone session token | App preferences | AES-GCM with an Android Keystore key |
 | Settings | `settings.json` / preferences | Plain preferences, no personal data |

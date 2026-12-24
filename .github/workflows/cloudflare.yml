@@ -8,6 +8,7 @@ on:
       - "website/styles.css"
       - "website/main.js"
       - "website/favicon.svg"
+      - "website/_headers"
       - "website/cloudflare.config.ts"
       - ".github/workflows/cloudflare.yml"
   workflow_dispatch:
@@ -40,7 +41,7 @@ jobs:
           node-version: '22'
 
       - name: Install cf CLI
-        run: npm install -g cf
+        run: npm install -g cf@1.4.0
 
       - name: Deploy website + downloads to Cloudflare
         working-directory: website

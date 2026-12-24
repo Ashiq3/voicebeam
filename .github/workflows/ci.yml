@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows-tests:
@@ -86,6 +86,8 @@ jobs:
       # Phones poll releases/tags/latest for in-app updates; keep it rolling on main.
       - name: Publish rolling latest prerelease
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        permissions:
+          contents: write
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest

@@ -13,6 +13,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import winreg
@@ -165,19 +166,43 @@ def delete_session_token(app_dir_path: Path | None = None) -> None:
         pass
 
 
-def ensure_certificate(app_dir_path: Path | None = None) -> tuple[str, str, str]:
-    """Create a local self-signed certificate; the Android app pins its fingerprint."""
+KEY_FILE_NAME = "server-key.dpapi"
+LEGACY_KEY_FILE_NAME = "server-key.pem"
+CERT_FILE_NAME = "server-cert.pem"
+
+
+def ensure_certificate(app_dir_path: Path | None = None) -> tuple[bytes, str, str]:
+    """Create/load a self-signed certificate; return (key_pem, cert_path, fingerprint).
+
+    The private key is DPAPI-encrypted at rest (``server-key.dpapi``), readable only by the
+    current Windows user. A legacy plaintext ``server-key.pem`` is migrated in place without
+    changing the certificate, so an existing phone pairing survives the upgrade.
+    """
     directory = app_dir_path or APP_DIR
-    key_path = directory / "server-key.pem"
-    cert_path = directory / "server-cert.pem"
+    key_path = directory / KEY_FILE_NAME
+    cert_path = directory / CERT_FILE_NAME
+    legacy_key_path = directory / LEGACY_KEY_FILE_NAME
     directory.mkdir(parents=True, exist_ok=True)
+
+    if legacy_key_path.exists() and cert_path.exists() and not key_path.exists():
+        try:
+            key_path.write_bytes(protect_for_current_user(legacy_key_path.read_bytes()))
+            legacy_key_path.unlink()
+        except (OSError, ValueError):
+            pass
+
     if key_path.exists() and cert_path.exists():
         try:
+            key_pem = unprotect_for_current_user(key_path.read_bytes())
             certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            loaded_key = serialization.load_pem_private_key(key_pem, password=None)
+            pub = serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+            if loaded_key.public_key().public_bytes(*pub) != certificate.public_key().public_bytes(*pub):
+                raise ValueError("key and certificate do not match")
             fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
-            return str(key_path), str(cert_path), fingerprint
+            return key_pem, str(cert_path), fingerprint
         except (ValueError, OSError):
-            for name in ("server-key.pem", "server-cert.pem"):
+            for name in (KEY_FILE_NAME, LEGACY_KEY_FILE_NAME, CERT_FILE_NAME):
                 try:
                     (directory / name).unlink()
                 except FileNotFoundError:
@@ -202,19 +227,18 @@ def ensure_certificate(app_dir_path: Path | None = None) -> tuple[str, str, str]
         )
         .sign(private_key, hashes.SHA256())
     )
-    key_path.write_bytes(
-        private_key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
+    key_pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
     )
+    key_path.write_bytes(protect_for_current_user(key_pem))
+    try:
+        legacy_key_path.unlink()
+    except FileNotFoundError:
+        pass
     cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
-    return (
-        str(key_path),
-        str(cert_path),
-        certificate.fingerprint(hashes.SHA256()).hex(),
-    )
+    return key_pem, str(cert_path), certificate.fingerprint(hashes.SHA256()).hex()
 
 
 _LAN_RANKS = (
@@ -473,7 +497,7 @@ def add_firewall_rule(program: str | None = None) -> bool:
                 "action=allow",
                 f"program={target}",
                 "enable=yes",
-                "profile=any",
+                "profile=domain,private",
                 "protocol=TCP",
             ],
             capture_output=True,
@@ -788,7 +812,8 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
             self.state.note_probe(self.client_address[0])
             with self.state.lock:
                 paired = bool(self.state.session_token)
-            self._reply(200, {"ok": True, "paired": paired, "hostname": DEVICE_NAME})
+            # No hostname: unauthenticated discovery should not disclose PC identity.
+            self._reply(200, {"ok": True, "paired": paired})
             return
         if self.path == "/v1/app-release":
             if not self._authorised():
@@ -1017,12 +1042,23 @@ class VoiceBeamService:
         """Bind the TLS server on the configured port; raises OSError if taken."""
         if self.server is not None:
             return
-        key_path, cert_path, fingerprint = ensure_certificate(self.app_dir)
+        key_pem, cert_path, fingerprint = ensure_certificate(self.app_dir)
         self.state.fingerprint = fingerprint
         server = VoiceHTTPServer(("0.0.0.0", self.settings.port), VoiceRequestHandler, self.state)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version = ssl.TLSVersion.TLSv1_2
-        tls.load_cert_chain(certfile=cert_path, keyfile=key_path)
+        # load_cert_chain requires a plaintext PEM path; decrypt to a short-lived temp file
+        # and remove it immediately. The key is never stored in plaintext at rest.
+        with tempfile.NamedTemporaryFile(suffix=".pem", delete=False) as key_file:
+            key_file.write(key_pem)
+            temp_key_path = key_file.name
+        try:
+            tls.load_cert_chain(certfile=cert_path, keyfile=temp_key_path)
+        finally:
+            try:
+                os.unlink(temp_key_path)
+            except OSError:
+                pass
         server.socket = tls.wrap_socket(server.socket, server_side=True)
         self.server = server
         self.server_thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1110,7 +1146,7 @@ class VoiceBeamService:
 
     def regenerate_certificate(self) -> str:
         """Replace the certificate (invalidating any paired phone) and return its fingerprint."""
-        for name in ("server-key.pem", "server-cert.pem"):
+        for name in (KEY_FILE_NAME, LEGACY_KEY_FILE_NAME, CERT_FILE_NAME):
             try:
                 (self.app_dir / name).unlink()
             except FileNotFoundError:

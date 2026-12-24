@@ -81,12 +81,12 @@ class ServiceTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_service_starts_and_health_reports_hostname(self) -> None:
+    def test_service_starts_and_health_hides_hostname(self) -> None:
         service = self._make_service()
         status, payload = self._request(self._port_of(service), "GET", "/v1/health")
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["hostname"], socket.gethostname())
+        self.assertNotIn("hostname", payload)
         self.assertFalse(payload["paired"])
 
     def test_send_requires_pairing(self) -> None:
@@ -346,6 +346,39 @@ class ServiceTests(unittest.TestCase):
         service = self._make_publishing_service([older, newer])
         self.assertTrue(service.publish_newest_build())
         self.assertEqual(service.state.app_release_path.read_bytes(), payload)
+
+
+class CertificateStorageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self._temporary.name)
+
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def test_key_is_dpapi_encrypted_at_rest(self) -> None:
+        key_pem, cert_path, fingerprint = helper.ensure_certificate(self.directory)
+        self.assertIn("PRIVATE KEY", key_pem.decode())
+        self.assertFalse((self.directory / "server-key.pem").exists())
+        stored = (self.directory / "server-key.dpapi").read_bytes()
+        self.assertNotIn(b"PRIVATE KEY", stored)
+        self.assertEqual(helper.unprotect_for_current_user(stored), key_pem)
+        self.assertEqual(len(fingerprint), 64)
+        self.assertTrue(Path(cert_path).exists())
+
+    def test_legacy_plaintext_key_migrates_without_changing_cert(self) -> None:
+        # First create a normal protected key/cert pair.
+        key_pem, cert_path, fingerprint = helper.ensure_certificate(self.directory)
+        cert_bytes = Path(cert_path).read_bytes()
+        # Simulate a pre-hardening install: plaintext key + same cert, no dpapi file.
+        (self.directory / "server-key.dpapi").unlink()
+        (self.directory / "server-key.pem").write_bytes(key_pem)
+        again, _, again_fp = helper.ensure_certificate(self.directory)
+        self.assertEqual(again, key_pem)
+        self.assertEqual(again_fp, fingerprint)
+        self.assertEqual(Path(cert_path).read_bytes(), cert_bytes)
+        self.assertFalse((self.directory / "server-key.pem").exists())
+        self.assertTrue((self.directory / "server-key.dpapi").exists())
 
 
 if __name__ == "__main__":

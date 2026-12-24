@@ -16,14 +16,15 @@ Discovery probe. No auth.
 Response `200`:
 
 ```json
-{ "ok": true, "paired": true, "hostname": "DESKTOP-EXAMPLE" }
+{ "ok": true, "paired": true }
 ```
 
 | Field | Meaning |
 |---|---|
 | `ok` | Always `true` when the PC is reachable. |
 | `paired` | Whether a session token exists on the PC. |
-| `hostname` | PC hostname. |
+
+This endpoint is unauthenticated by design (discovery), so it does not disclose the PC hostname.
 
 ## `POST /v1/pair`
 

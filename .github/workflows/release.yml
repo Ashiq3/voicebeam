@@ -10,7 +10,7 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   android:
@@ -97,6 +97,8 @@ jobs:
     name: Publish versioned release
     needs: [android, windows-exe]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -173,7 +175,7 @@ jobs:
           node-version: '22'
 
       - name: Install cf CLI
-        run: npm install -g cf
+        run: npm install -g cf@1.4.0
 
       - name: Deploy website + downloads to Cloudflare
         working-directory: website

@@ -1613,7 +1613,11 @@ class MainActivity : AppCompatActivity() {
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
                     val name = asset.optString("name")
-                    if (name.endsWith(".apk") && assetUrl == null) {
+                    // Prefer the privately signed release APK over the debug APK (different keys).
+                    val isRelease = name == "app-release.apk"
+                    if ((isRelease || (assetUrl == null && name.endsWith(".apk"))) &&
+                        (isRelease || assetUrl == null)
+                    ) {
                         assetUrl = asset.optString("browser_download_url")
                         assetName = name
                         assetSha = asset.optString("digest").removePrefix("sha256:").ifBlank { null }
@@ -1920,6 +1924,21 @@ internal class SecureConnectionStore(private val context: Context) {
     }
 }
 
+/** Single pinning trust manager: the QR-delivered SHA-256 fingerprint is the identity. */
+private fun pinnedTrustManager(fingerprint: String): X509TrustManager = object : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+        val certificate = chain?.firstOrNull() ?: throw SecurityException("PC certificate is missing.")
+        certificate.checkValidity()
+        val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (!actual.equals(fingerprint, ignoreCase = true)) {
+            throw SecurityException("PC certificate fingerprint does not match.")
+        }
+    }
+}
+
 internal fun postJson(
     host: String,
     port: Int,
@@ -1927,21 +1946,9 @@ internal fun postJson(
     path: String,
     body: JSONObject,
     sessionToken: String?,
-): JSONObject {
-    val trustManager = object : X509TrustManager {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            val certificate = chain?.firstOrNull() ?: throw SecurityException("PC certificate is missing.")
-            val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            if (!actual.equals(fingerprint, ignoreCase = true)) {
-                throw SecurityException("PC certificate fingerprint does not match.")
-            }
-        }
-    }
-    return openJson(trustManager, host, port, path, body.toString(), sessionToken, "POST")
-}
+): JSONObject = openJson(
+    pinnedTrustManager(fingerprint), host, port, path, body.toString(), sessionToken, "POST"
+)
 
 internal fun getJson(
     host: String,
@@ -1949,21 +1956,9 @@ internal fun getJson(
     fingerprint: String,
     path: String,
     sessionToken: String?,
-): JSONObject {
-    val trustManager = object : X509TrustManager {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            val certificate = chain?.firstOrNull() ?: throw SecurityException("PC certificate is missing.")
-            val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            if (!actual.equals(fingerprint, ignoreCase = true)) {
-                throw SecurityException("PC certificate fingerprint does not match.")
-            }
-        }
-    }
-    return openJson(trustManager, host, port, path, null, sessionToken, "GET")
-}
+): JSONObject = openJson(
+    pinnedTrustManager(fingerprint), host, port, path, null, sessionToken, "GET"
+)
 
 private fun getBytes(
     host: String,
@@ -1993,23 +1988,10 @@ private fun getBytes(
     }
 }
 
-private fun pinnedContext(fingerprint: String): SSLContext {
-    val trustManager = object : X509TrustManager {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            val certificate = chain?.firstOrNull() ?: throw SecurityException("PC certificate is missing.")
-            val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            if (!actual.equals(fingerprint, ignoreCase = true)) {
-                throw SecurityException("PC certificate fingerprint does not match.")
-            }
-        }
+private fun pinnedContext(fingerprint: String): SSLContext =
+    SSLContext.getInstance("TLS").apply {
+        init(null, arrayOf<TrustManager>(pinnedTrustManager(fingerprint)), SecureRandom())
     }
-    return SSLContext.getInstance("TLS").apply {
-        init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
-    }
-}
 
 private fun openJson(
     trustManager: X509TrustManager,
@@ -2026,6 +2008,7 @@ private fun openJson(
     val url = URL("https://$host:$port$path")
     val connection = (url.openConnection() as HttpsURLConnection).apply {
         sslSocketFactory = context.socketFactory
+        // Self-signed PC cert has no SAN for the LAN IP; the SHA-256 fingerprint pin is the identity.
         hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
         connectTimeout = if (method == "GET") 2_500 else 5_000
         readTimeout = if (method == "GET") 4_000 else 30_000

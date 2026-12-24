@@ -86,4 +86,4 @@ Boundaries:
 
 ## Storage
 
-All PC state lives under `%LOCALAPPDATA%\VoiceBeam`: `server-key.pem`, `server-cert.pem`, `session-token.dpapi`, `settings.json`, `delivered-ids.json`, and `voicebeam.apk`. No transcript history is kept on either side.
+All PC state lives under `%LOCALAPPDATA%\VoiceBeam`: `server-key.dpapi` (DPAPI-encrypted private key), `server-cert.pem`, `session-token.dpapi`, `settings.json`, `delivered-ids.json`, and `voicebeam.apk`. No transcript history is kept on either side.
