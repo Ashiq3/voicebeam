@@ -4,6 +4,17 @@ All notable changes to VoiceBeam are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). This project uses semantic versioning for the Android `versionName` and the `vX.Y.Z` git tags.
 
+## [v1.7.10] - 2026-12-24
+
+### Fixed — phone app (1.7.10)
+
+- Fixed a background-thread UI update on the PC-to-GitHub update-check fallback.
+- The in-app installer now checks the signing certificate and refuses an APK signed with a different key, instead of looping on an install Android would reject.
+
+### Fixed — PC app
+
+- Concurrent send requests are serialized to prevent interleaved keystrokes; APK SHA-256 is cached so the dashboard no longer re-hashes a multi-megabyte file every second.
+
 ## [v1.7.9] - 2026-12-24
 
 ### Changed — phone app (1.7.9)
