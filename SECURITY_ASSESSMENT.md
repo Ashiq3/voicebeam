@@ -4,6 +4,8 @@
 **Method:** Read-only source, config, workflow, dependency, secret, and live-endpoint review. No Tencent Cloud credentials present → cloud-side inspection not performed.
 **Verdict:** Strong local-first design (pinned TLS, DPAPI/Keystore token storage, secure-desktop guard, no transcript history). One **High** finding in the Android release-signing supply chain; several **Medium/Low** hardening items. No hardcoded secrets in tracked files or git history.
 
+> **Status (2026-12-25): F1–F7 all fixed and verified.** See "Remediation applied" at the bottom.
+
 ---
 
 ## Findings summary
@@ -135,3 +137,19 @@ No attempt throttling, but the bootstrap code is `secrets.token_urlsafe(24)` (19
 - **Tencent Cloud configuration inspection (WAF/CFW/CWP/CSC):** no `TENCENTCLOUD_SECRET_*`, no `tccli` installed, no encrypted vault. Requires foreground `tccli auth login` (browser OAuth) if cloud-side assessment is wanted.
 - **Dependency CVE enrichment:** no `pip-audit` installed; Python deps are current (`cryptography 50.0.2`, `pillow 13.0.0`, `customtkinter 6.0.0`, `qrcode 8.2`). Android deps `appcompat 1.8.0`, `zxing-android-embedded 4.3.0`.
 - **Dynamic / penetration testing:** out of scope for read-only review.
+
+---
+
+## Remediation applied (2026-12-25)
+
+| # | Fix | Verification |
+|---|---|---|
+| F1 | Private PKCS12 release keystore generated and stored only in GitHub Secrets; `build.gradle.kts` fails closed when absent (no debug fallback), resolves `KEYSTORE_FILE` from Gradle root; phone prefers `app-release.apk` | CI green; published `app-release.apk` signing cert = new private key (`ab4bb8e1…`), debug unchanged (`424683de…`) |
+| F2 | Single `pinnedTrustManager()` with `certificate.checkValidity()`; comment on permissive hostname verifier | CI Android build green |
+| F3 | Firewall `profile=domain,private` | Windows pytest 75 passed |
+| F4 | `/v1/health` no longer returns `hostname`; API docs + test updated | Windows pytest 75 passed |
+| F5 | `website/_headers` (CSP, nosniff, frame-ancestors, referrer-policy, permissions-policy, attachment disposition); added to deploy trigger | Live headers confirmed on `voicebeam.ashiqe.com` |
+| F6 | Workflow `contents: read`, job-level `contents: write` only where needed; `cf@1.4.0` pinned | CI + Cloudflare deploy green |
+| F7 | TLS private key DPAPI-encrypted (`server-key.dpapi`), decrypted to short-lived temp file for `load_cert_chain`; legacy `server-key.pem` migrates in place; +2 unit tests | Windows pytest 75 passed |
+
+**One-time user action from F1:** existing installs signed with the public debug key must be uninstalled once and the new release APK installed, then pair again. `launchInstaller()` shows a clear message instead of looping.
