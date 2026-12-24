@@ -242,7 +242,7 @@ internal class SpeechSession(
                             deliver()
                         } else if (transientErrors < MAX_TRANSIENT_RETRIES) {
                             transientErrors += 1
-                            chainRestart(RESTART_BACKOFF_MS * transientErrors)
+                            chainRestart(delayMs = RESTART_BACKOFF_MS * transientErrors)
                         } else if (transcript.isNotEmpty()) {
                             deliver()
                         } else {
